@@ -10,6 +10,7 @@ const npcMessageHandler = require("./npcMessageHandler");
 const npcDecisionMaker = require("./npcDecisionMaker");
 const pathfinding = require("../world/pathfinding");
 const npcAwareness = require("./npcAwareness");
+const npcSoundHandler = require("./npcSoundHandler");
 
 // NPC MOVEMENT MANAGER
 const NPC_MOVE_INTERVAL = 200;
@@ -653,6 +654,76 @@ function subscribeNPCToMessages(npc) {
     return true;
 }
 
+// HANDLE A SOUND FOR ONE NPC.
+function handleNPCSound(npc, sound) {
+
+	if (!npc || npc.type !== "npc" || !sound) {
+		return false;
+	}
+
+	const brain = npcBrains.get(npc.id);
+
+	if (!brain) {
+		return false;
+	}
+
+	// Let this NPC interpret the sound.
+	const interpretation = npcSoundHandler.interpretSound(
+		npc,
+		sound
+	);
+
+	if (!interpretation) {
+		return false;
+	}
+
+	// Let this NPC decide how to react.
+	const decision = npcDecisionMaker.evaluateSound(
+		npc,
+		sound,
+		interpretation,
+		brain
+	);
+
+	if (!decision) {
+		return false;
+	}
+
+	console.log(
+		`NPC ${npc.id} sound decision:`,
+		decision.decision
+	);
+
+	console.log("Reason:", decision.reason);
+
+	// ONLY EXECUTE ACCEPTED DECISIONS.
+	if (decision.decision !== "accept") {
+		return false;
+	}
+
+	// INVESTIGATE THE SOUND.
+	if (interpretation.reaction === "investigate") {
+
+		return assignGoal(npc.id, {
+			type: "go_to_location",
+			target: {
+				mapId: sound.mapId,
+				x: sound.x,
+				y: sound.y
+			},
+			priority: sound.priority ?? 5,
+			sourceSoundId: sound.id
+		});
+	}
+
+	// REMAIN ALERT WITHOUT MOVING.
+	if (interpretation.reaction === "remain_alert") {
+		return true;
+	}
+
+	return false;
+}
+
 // RECEIVE AND DISTRIBUTE WORLD EVENTS
 function handleWorldEvent(event) {
 
@@ -781,6 +852,27 @@ function handleVillageSafe(event) {
     }
 }
 
+
+// INITIALIZE ONE NPC'S BRAIN.
+function initializeNPCBrain(npc) {
+
+	if (!npc || npc.type !== "npc") {
+		return false;
+	}
+
+	if (npcBrains.has(npc.id)) {
+		return false;
+	}
+
+	npcBrains.set(
+		npc.id,
+		npcStateMachine.createBrain("wandering")
+	);
+
+	return true;
+}
+
+
 // START AUTONOMOUS NPC MOVEMENT
 function start(onUpdated) {
 
@@ -800,12 +892,9 @@ function start(onUpdated) {
             if (entity.type !== "npc") {
                 continue;
             }
-
-            npcBrains.set(
-                entity.id,
-                npcStateMachine.createBrain("wandering")
-            );
-            // Subscribe this NPC to incoming messages.
+			initializeNPCBrain(entity);
+			
+			// Subscribe this NPC to incoming messages.
 			subscribeNPCToMessages(entity);
         }
     }
@@ -966,5 +1055,7 @@ module.exports = {
     cancelGoal,
     getBrain,
     moveNPCAlongPath,
-    scheduleNPC
+    scheduleNPC,
+    handleNPCSound,
+    initializeNPCBrain
 };

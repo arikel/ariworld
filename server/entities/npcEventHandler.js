@@ -67,34 +67,6 @@ function handleEvent(npc, event) {
     // This NPC has no interpretation for this event.
     return null;
 }
-/*
-// CHECK WHETHER AN NPC CAN DETECT AN EVENT
-function isWithinAwarenessRange(npc, event) {
-
-    // Events without coordinates are currently considered global.
-    if (
-        typeof event.x !== "number" ||
-        typeof event.y !== "number"
-    ) {
-        return true;
-    }
-
-    // Events on another map cannot be detected.
-    if (npc.mapId !== event.mapId) {
-        return false;
-    }
-
-    const dx = npc.x - event.x;
-    const dy = npc.y - event.y;
-
-    const distance = Math.sqrt(dx * dx + dy * dy);
-
-    const awarenessRadius =
-        npc.data?.awarenessRadius ?? DEFAULT_AWARENESS_RADIUS;
-
-    return distance <= awarenessRadius;
-}
-*/
 
 // CHECK WHETHER AN NPC CAN PERCEIVE AN EVENT
 function perceiveEvent(npc, event) {

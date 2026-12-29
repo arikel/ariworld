@@ -91,6 +91,7 @@ function emitSound(data) {
 			continue;
 		}
 
+		// REMEMBER THE SOUND WITHOUT REVEALING ITS SOURCE.
 		brain.awareness.heardSounds.set(sound.id, {
 			id: sound.id,
 			type: sound.type,
@@ -101,6 +102,9 @@ function emitSound(data) {
 			sourceId: null,
 			heardAt: Date.now()
 		});
+
+		// LET THE NPC INTERPRET AND REACT TO THE SOUND.
+		npcManager.handleNPCSound(entity, sound);
 
 		listeners++;
 	}

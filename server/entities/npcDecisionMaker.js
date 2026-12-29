@@ -212,6 +212,88 @@ function evaluateEvent(npc, event, interpretation, brain) {
     };
 }
 
+
+// EVALUATE ONE NPC'S INTERPRETATION OF A SOUND.
+function evaluateSound(npc, sound, interpretation, brain) {
+
+	if (!npc || npc.type !== "npc") {
+		return null;
+	}
+
+	if (!sound || !interpretation) {
+		return null;
+	}
+
+	const role = npc.data?.role;
+
+	let decision = null;
+	let reason = "";
+
+	// CHECK WHETHER THE NPC IS ALREADY BUSY.
+	if (brain?.goal) {
+
+		const goalPriority = brain.goal.priority ?? 1;
+		const soundPriority = sound.priority ?? 5;
+
+		if (
+			typeof goalPriority !== "number" ||
+			typeof soundPriority !== "number" ||
+			!Number.isFinite(goalPriority) ||
+			!Number.isFinite(soundPriority)
+		) {
+			return null;
+		}
+
+		if (soundPriority <= goalPriority) {
+
+			decision = "postpone";
+			reason = "I am already occupied with another task.";
+
+		}
+	}
+
+	// EVALUATE THE SOUND ACCORDING TO THE NPC'S ROLE.
+	if (!decision) {
+
+		switch (interpretation.reaction) {
+
+			case "investigate":
+
+				if (role === "elder" || role === "guard") {
+					decision = "accept";
+					reason = "I should investigate the sound.";
+				}
+
+				break;
+
+			case "remain_alert":
+
+				if (role === "villager") {
+					decision = "accept";
+					reason = "I should remain alert.";
+				}
+
+				break;
+		}
+	}
+
+	if (!decision || !validDecisions.includes(decision)) {
+		return null;
+	}
+
+	return {
+		npcId: npc.id,
+		npcName: npc.name,
+
+		soundId: sound.id ?? null,
+		soundType: sound.type,
+
+		decision,
+		reason
+	};
+}
+
+
 // ADD A POSTPONED DECISION TO AN NPC'S QUEUE.
 function addPendingDecision(npc, message, interpretation, decision) {
 
@@ -356,11 +438,11 @@ function reconsiderPendingDecisions(npc, brain) {
 }
 
 module.exports = {
-    evaluateMessage,
-    evaluateEvent,
-    addPendingDecision,
-    getPendingDecisions,
-    removePendingDecision,
-    reconsiderPendingDecisions
+	evaluateMessage,
+	evaluateEvent,
+	evaluateSound,
+	addPendingDecision,
+	getPendingDecisions,
+	removePendingDecision,
+	reconsiderPendingDecisions
 };
-
