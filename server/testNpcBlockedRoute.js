@@ -55,6 +55,8 @@ setTimeout(() => {
         Number(blockedTileId);
 
     console.log("Blocked the next tile.");
+    // Save the old route.
+    const oldPath = goal.path;
 
     // Attempt movement.
     const moved = npcManager.moveNPCAlongPath(
@@ -62,9 +64,23 @@ setTimeout(() => {
         mapId
     );
 
-    console.log("Movement result:", moved);
-
     assert.equal(moved, false);
+
+    // Check that a new route was calculated.
+    assert.notEqual(goal.path, null);
+    assert.notEqual(goal.path, oldPath);
+
+    // The new route must avoid the blocked tile.
+    const avoidsBlockedTile = !goal.path.some(
+        position =>
+            position.x === nextPosition.x &&
+            position.y === nextPosition.y
+    );
+
+    assert.equal(avoidsBlockedTile, true);
+
+    console.log("PASS: Alternative route calculated.");
+    console.log("New path:", goal.path);
 
     // Restore the original tile.
     map.tiles[nextPosition.y][nextPosition.x] =
@@ -74,8 +90,8 @@ setTimeout(() => {
 
     npcManager.stop();
 
-    console.log("\nTEST PASSED: Blocked movement was rejected.");
+    console.log("\nALL TESTS PASSED!");
 
     process.exit(0);
-
+    
 }, 500);

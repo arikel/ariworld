@@ -8,6 +8,7 @@ const npcEventHandler = require("./npcEventHandler");
 const entityMessageManager = require("../world/entityMessageManager");
 const npcMessageHandler = require("./npcMessageHandler");
 const npcDecisionMaker = require("./npcDecisionMaker");
+const pathfinding = require("../world/pathfinding");
 
 // NPC MOVEMENT MANAGER
 const NPC_MOVE_INTERVAL = 200;
@@ -201,7 +202,39 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
     const brain = npcBrains.get(npcId);
 
     if (!npc || !brain) return "invalid";
+	
+	// Handle a goal whose route has become unreachable.
+    if (brain.goal && brain.goal.status === "unreachable") {
 
+        const goalId = brain.goal.id;
+
+        // Stop the NPC's movement.
+        const stopped = worldManager.updateEntity(
+            npcId,
+            mapId,
+            {
+                movement: {
+                    moving: false
+                }
+            }
+        );
+
+        if (stopped && onUpdated) {
+            const updatedNPC = worldManager.getEntity(npcId, mapId);
+
+            if (updatedNPC) {
+                onUpdated(updatedNPC);
+            }
+        }
+
+        // Cancel the unreachable goal and resume any suspended goal.
+        const cancelled = cancelGoal(npcId, mapId, goalId);
+
+        if (!cancelled) return "invalid";
+
+        return brain.goal ? "resumed" : "unreachable";
+    }
+    
     const result = npcGoalExecutor.updateNPCGoal(npc, brain);
 
     if (result === "arrived") {
@@ -304,7 +337,30 @@ function moveNPCAlongPath(npcId, mapId, onUpdated) {
         }
     });
 
-    if (!updated) return false;
+    if (!updated) {
+
+        // The stored route may have become blocked.
+        // Recalculate it from the NPC's current position.
+        const map = worldManager.getMap(mapId);
+
+        goal.path = pathfinding.findPath(
+            map,
+            npc.x,
+            npc.y,
+            goal.target.x,
+            goal.target.y
+        );
+
+        // Reset route progress after recalculation.
+        goal.pathIndex = 0;
+
+        // Mark the goal if no alternative route exists.
+        if (!goal.path) {
+            goal.status = "unreachable";
+        }
+
+        return false;
+    }
 
     // Advance the route only after successful movement.
     goal.pathIndex++;
@@ -451,7 +507,8 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
         // Follow the stored route when a goal is active.
         if (goalResult === "in_progress" || goalResult === "resumed") {
 			moveNPCAlongPath(npcId, mapId, onUpdated);
-		} else if (goalResult === "no_goal") {
+		}
+		else if (goalResult === "no_goal" || goalResult === "unreachable") {
 			updateNPC(npcId, mapId, onUpdated);
 		}
 
