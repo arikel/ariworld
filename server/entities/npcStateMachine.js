@@ -65,7 +65,17 @@ function createBrain(initialState = "idle") {
 		previousGoal: null,
 
 		// Goals temporarily interrupted by higher-priority goals.
-		suspendedGoals: []
+		suspendedGoals: [],
+
+		// Server-side awareness and perception memory.
+		// SERVER-SIDE AWARENESS AND PERCEPTION MEMORY.
+		awareness: {
+			// Entities detected through sight.
+			knownEntities: new Map(),
+
+			// Sounds detected through hearing.
+			heardSounds: new Map()
+		}
 	};
 }
 

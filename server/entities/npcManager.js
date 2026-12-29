@@ -9,6 +9,7 @@ const entityMessageManager = require("../world/entityMessageManager");
 const npcMessageHandler = require("./npcMessageHandler");
 const npcDecisionMaker = require("./npcDecisionMaker");
 const pathfinding = require("../world/pathfinding");
+const npcAwareness = require("./npcAwareness");
 
 // NPC MOVEMENT MANAGER
 const NPC_MOVE_INTERVAL = 200;
@@ -489,7 +490,10 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
         if (!npc || npc.type !== "npc") {
             return;
         }
-
+		
+		// UPDATE THIS NPC'S AWARENESS OF NEARBY ENTITIES.
+		npcAwareness.updateAwareness(npcId, mapId);
+        
         // Evaluate this NPC's current goal.
 		const goalResult = updateNPCGoal(npcId, mapId, onUpdated);
 
