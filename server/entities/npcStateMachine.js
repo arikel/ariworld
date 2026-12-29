@@ -188,7 +188,10 @@ function completeGoal(brain) {
     if (!brain || !brain.goal) {
         return false;
     }
-
+	
+	// Mark the goal as completed.
+	brain.goal.status = "completed";
+	
     // Remember the completed goal.
     brain.previousGoal = brain.goal;
 
