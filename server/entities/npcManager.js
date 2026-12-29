@@ -1,0 +1,909 @@
+const npcStateMachine = require("./npcStateMachine");
+const worldManager = require("../worldManager");
+const npcRoutines = require("./npcRoutines");
+const worldClock = require("../world/worldClock");
+const npcGoalExecutor = require("./npcGoalExecutor");
+const worldEventManager = require("../world/worldEventManager");
+const npcEventHandler = require("./npcEventHandler");
+const entityMessageManager = require("../world/entityMessageManager");
+const npcMessageHandler = require("./npcMessageHandler");
+const npcDecisionMaker = require("./npcDecisionMaker");
+
+// NPC MOVEMENT MANAGER
+const NPC_MOVE_INTERVAL = 200;
+
+// Each NPC has its own timer.
+const npcTimers = new Map();
+
+// Each NPC has its own private AI brain.
+const npcBrains = new Map();
+
+// EACH NPC HAS ITS OWN MESSAGE LISTENER.
+const npcMessageListeners = new Map();
+
+// Available movement directions.
+const directions = [
+    { name: "up",    dx: 0,  dy: -1 },
+    { name: "down",  dx: 0,  dy: 1 },
+    { name: "left",  dx: -1, dy: 0 },
+    { name: "right", dx: 1,  dy: 0 }
+];
+
+// FIND A RANDOM VALID NEIGHBOURING TILE
+function chooseRandomMove(npc) {
+
+    const map = worldManager.getMap(npc.mapId);
+
+    if (!map) {
+        return null;
+    }
+
+    const possibleMoves = [];
+
+    for (const direction of directions) {
+
+        const x = npc.x + direction.dx;
+        const y = npc.y + direction.dy;
+
+        if (
+            x < 0 || y < 0 ||
+            x >= map.width || y >= map.height
+        ) {
+            continue;
+        }
+
+        const tileId = map.tiles[y][x];
+        const tileType = map.tileTypes[String(tileId)];
+
+        if (!tileType || !tileType.walkable) {
+            continue;
+        }
+
+        possibleMoves.push({
+            x,
+            y,
+            direction: direction.name
+        });
+    }
+
+    if (possibleMoves.length === 0) {
+        return null;
+    }
+
+    return possibleMoves[
+        Math.floor(Math.random() * possibleMoves.length)
+    ];
+}
+
+// ASSIGN A GOAL TO ONE NPC
+function assignGoal(npcId, goal) {
+
+    const brain = npcBrains.get(npcId);
+
+    if (!brain || !npcGoalExecutor.validateGoal(goal)) {
+        return false;
+    }
+
+    // Assign the goal, respecting its priority.
+    const assigned = npcStateMachine.setGoal(brain, goal);
+
+    if (!assigned) return false;
+
+    // Begin travelling if not already travelling.
+    if (brain.state !== "travelling") {
+
+        const started = npcStateMachine.transition(
+            brain,
+            "start_travelling"
+        );
+
+        if (!started) return false;
+    }
+
+    return true;
+}
+
+// CANCEL A GOAL FOR ONE NPC
+function cancelGoal(npcId, mapId, goalId) {
+
+    const brain = npcBrains.get(npcId);
+    const npc = worldManager.getEntity(npcId, mapId);
+
+    if (!brain || !npc) return false;
+
+    // Cancel the requested goal.
+    const cancelled = npcStateMachine.cancelGoal(brain, goalId);
+
+    if (!cancelled) return false;
+
+    // If another goal was resumed, the NPC remains travelling.
+    if (brain.goal) {
+
+        console.log(
+            `NPC ${npcId} resumed goal after cancellation:`,
+            brain.goal.type
+        );
+
+        return true;
+    }
+	// Reconsider pending decisions now that the NPC is available.
+	reconsiderNPCDecisions(npc);
+    // No remaining goals: return to the NPC's normal routine.
+    const role = npc.data.role;
+
+    if (role) {
+
+        const currentTime = worldClock.getTime();
+
+        applyScheduledState(
+            npcId,
+            role,
+            currentTime.hour
+        );
+
+    } else {
+
+        npcStateMachine.transition(brain, "arrived");
+    }
+
+    console.log(`NPC ${npcId} has no remaining goals.`);
+
+    return true;
+}
+
+// DELEGATE A REQUEST TO ANOTHER NPC.
+function delegateRequest(npc, message) {
+
+    if (!npc || !message) {
+        return false;
+    }
+
+    // Find another NPC with the guard role on the same map.
+    const entities = worldManager.getMapEntities(npc.mapId);
+
+    const guard = entities.find(entity =>
+        entity.type === "npc" &&
+        entity.data?.role === "guard" &&
+        entity.id !== npc.id
+    );
+
+    if (!guard) {
+        console.log(`NPC ${npc.name} could not find a village guard.`);
+        return false;
+    }
+
+    // Send a new request to the guard.
+    const delegatedMessage = entityMessageManager.sendMessage({
+
+        senderId: npc.id,
+        recipientId: guard.id,
+        type: "request_help",
+
+        priority: message.priority ?? 1,
+
+        data: {
+            message: `Delegated request from ${npc.name}: ${message.data?.message ?? "The village needs help."}`,
+            urgency: message.data?.urgency ?? "normal"
+        }
+
+    });
+
+    console.log(
+        `NPC ${npc.name} delegated the request to ${guard.name}.`
+    );
+
+    return Boolean(delegatedMessage);
+}
+// UPDATE ONE NPC'S CURRENT GOAL
+function updateNPCGoal(npcId, mapId, onUpdated) {
+
+    const npc = worldManager.getEntity(npcId, mapId);
+    const brain = npcBrains.get(npcId);
+
+    if (!npc || !brain) return "invalid";
+
+    const result = npcGoalExecutor.updateNPCGoal(npc, brain);
+
+    if (result === "arrived") {
+
+        // Resume an interrupted goal if one exists.
+        if (npcStateMachine.resumeGoal(brain)) {
+
+            console.log(
+                `NPC ${npcId} resumed goal:`,
+                brain.goal.type
+            );
+
+            return "resumed";
+        }
+
+        // Reconsider pending decisions now that the NPC is available.
+        reconsiderNPCDecisions(npc);
+
+        // Return to the daily routine.
+        const role = npc.data.role;
+
+        if (role) {
+
+            const currentTime = worldClock.getTime();
+
+            applyScheduledState(
+                npcId,
+                role,
+                currentTime.hour
+            );
+
+        } else {
+
+            npcStateMachine.transition(brain, "arrived");
+        }
+
+        // Stop walking only if no new goal was assigned.
+        if (!brain.goal) {
+
+            const stopped = worldManager.updateEntity(
+                npcId,
+                mapId,
+                {
+                    movement: {
+                        moving: false
+                    }
+                }
+            );
+
+            if (stopped && onUpdated) {
+
+                const updatedNPC = worldManager.getEntity(npcId, mapId);
+
+                if (updatedNPC) {
+                    onUpdated(updatedNPC);
+                }
+            }
+        }
+    }
+
+    return result;
+}
+// MOVE ONE NPC ONE STEP ALONG ITS STORED PATH
+function moveNPCAlongPath(npcId, mapId, onUpdated) {
+
+    const npc = worldManager.getEntity(npcId, mapId);
+    const brain = npcBrains.get(npcId);
+
+    if (!npc || !brain || !brain.goal) return false;
+
+    const goal = brain.goal;
+
+    // Get the next coordinate in the route.
+    if (!goal.path || goal.pathIndex >= goal.path.length) {
+        return false;
+    }
+
+    const nextPosition = goal.path[goal.pathIndex];
+
+    // Determine the movement direction.
+    const dx = nextPosition.x - npc.x;
+    const dy = nextPosition.y - npc.y;
+
+    const direction = {
+        "0,-1": "up",
+        "0,1": "down",
+        "-1,0": "left",
+        "1,0": "right"
+    }[`${dx},${dy}`];
+
+    if (!direction) return false;
+
+    // Ask the world manager to perform the movement.
+    const updated = worldManager.updateEntity(npcId, mapId, {
+        x: nextPosition.x,
+        y: nextPosition.y,
+        movement: {
+            moving: true,
+            direction
+        }
+    });
+
+    if (!updated) return false;
+
+    // Advance the route only after successful movement.
+    goal.pathIndex++;
+
+    const updatedNPC = worldManager.getEntity(npcId, mapId);
+
+    if (updatedNPC && onUpdated) {
+        onUpdated(updatedNPC);
+    }
+
+    return true;
+}
+
+// UPDATE ONE NPC
+function updateNPC(npcId, mapId, onUpdated) {
+
+    const npc = worldManager.getEntity(npcId, mapId);
+	
+	// Only NPCs in the wandering state can wander.
+    const brain = npcBrains.get(npcId);
+
+    if (!brain || brain.state !== "wandering") {
+        return false;
+    }
+    
+    if (!npc || npc.type !== "npc") {
+        return false;
+    }
+
+    const move = chooseRandomMove(npc);
+
+	if (!move) {
+
+		const stopped = worldManager.updateEntity(
+			npcId,
+			mapId,
+			{
+				movement: {
+					moving: false
+				}
+			}
+		);
+
+		if (stopped && onUpdated) {
+
+			const updatedNPC = worldManager.getEntity(npcId, mapId);
+
+			if (updatedNPC) {
+				onUpdated(updatedNPC);
+			}
+		}
+
+		return false;
+	}
+    const updated = worldManager.updateEntity(npcId, mapId, {
+        x: move.x,
+        y: move.y,
+        movement: {
+            moving: true,
+            direction: move.direction
+        }
+    });
+
+    if (!updated) {
+        return false;
+    }
+
+    const updatedNPC = worldManager.getEntity(npcId, mapId);
+
+    if (updatedNPC && onUpdated) {
+        onUpdated(updatedNPC);
+    }
+
+    return true;
+}
+
+// RECONSIDER PENDING DECISIONS WHEN AN NPC IS AVAILABLE.
+function reconsiderNPCDecisions(npc) {
+
+    if (!npc || npc.type !== "npc") {
+        return [];
+    }
+
+    const brain = npcBrains.get(npc.id);
+
+    if (!brain || brain.goal) {
+        return [];
+    }
+
+    // Do not reconsider while another goal is suspended.
+    if (brain.suspendedGoals?.length > 0) {
+        return [];
+    }
+
+    const decisions =
+        npcDecisionMaker.reconsiderPendingDecisions(npc, brain);
+
+    for (const decision of decisions) {
+
+        if (
+            decision.decision === "delegate" &&
+            decision.originalMessage
+        ) {
+            delegateRequest(npc, decision.originalMessage);
+        }
+    }
+
+    return decisions;
+}
+
+// SCHEDULE THE NEXT MOVEMENT FOR ONE NPC
+function scheduleNPC(npcId, mapId, onUpdated, delay) {
+	// REPLACE ANY EXISTING TIMER FOR THIS NPC.
+	const existingTimer = npcTimers.get(npcId);
+
+	if (existingTimer) {
+		clearTimeout(existingTimer);
+		npcTimers.delete(npcId);
+	}
+    const timer = setTimeout(() => {
+		console.log("NPC TIMER FIRED:", npcId, mapId);
+        npcTimers.delete(npcId);
+
+        const npc = worldManager.getEntity(npcId, mapId);
+
+        if (!npc || npc.type !== "npc") {
+            return;
+        }
+
+        // Evaluate this NPC's current goal.
+		const goalResult = updateNPCGoal(npcId, mapId, onUpdated);
+
+		// Reconsider pending decisions whenever the NPC is available.
+		if (goalResult === "no_goal") {
+
+			reconsiderNPCDecisions(npc);
+
+		}
+		console.log(
+			`NPC ${npcId} goal execution result:`,
+			goalResult
+		);
+
+        // Follow the stored route when a goal is active.
+        if (goalResult === "in_progress" || goalResult === "resumed") {
+			moveNPCAlongPath(npcId, mapId, onUpdated);
+		} else if (goalResult === "no_goal") {
+			updateNPC(npcId, mapId, onUpdated);
+		}
+
+        // Schedule this NPC's next movement independently.
+        scheduleNPC(
+            npcId,
+            mapId,
+            onUpdated,
+            NPC_MOVE_INTERVAL
+        );
+
+    }, delay);
+
+    npcTimers.set(npcId, timer);
+}
+
+// RECEIVE AND INTERPRET A MESSAGE FOR ONE NPC.
+function handleNPCMessage(npcId, mapId, message) {
+
+    const npc = worldManager.getEntity(npcId, mapId);
+
+    if (!npc || npc.type !== "npc") {
+        return false;
+    }
+
+    // Let this NPC interpret the incoming message.
+    const interpretation = npcMessageHandler.handleMessage(
+        npc,
+        message
+    );
+	// Retrieve this NPC's private AI brain.
+	const brain = npcBrains.get(npc.id);
+    
+    if (!interpretation) {
+        return false;
+    }
+	// Let the NPC decide how to respond.
+    const decision = npcDecisionMaker.evaluateMessage(
+        npc,
+        message,
+        interpretation,
+        brain
+    );
+
+    if (!decision) {
+        return false;
+    }
+    
+    // STORE POSTPONED DECISIONS.
+    if (decision.decision === "postpone") {
+
+        npcDecisionMaker.addPendingDecision(
+            npc,
+            message,
+            interpretation,
+            decision
+        );
+
+    }
+    // EXECUTE ACCEPTED REQUESTS.
+    if (decision.decision === "accept") {
+
+        let destination = null;
+
+        if (interpretation.reaction === "protect_village") {
+            destination = npc.data.meetingPoint;
+        }
+
+        if (interpretation.reaction === "seek_safety") {
+            destination = npc.data.safeLocation;
+        }
+
+        if (destination) {
+
+            const assigned = assignGoal(npc.id, {
+                type: "go_to_location",
+                target: destination,
+                priority: decision.priority ?? 10
+            });
+
+            console.log(
+                assigned
+                    ? `${npc.name} accepted the request and is moving to the destination.`
+                    : `${npc.name} accepted the request but could not receive the goal.`
+            );
+
+        } else {
+
+            console.log(
+                `${npc.name} accepted the request, but has no destination configured.`
+            );
+
+        }
+
+    }
+    console.log(`\nNPC ${npc.name} received a message:`);
+    console.log("From:", interpretation.senderId);
+    console.log("Type:", interpretation.messageType);
+    console.log("Reaction:", interpretation.reaction);
+    console.log(interpretation.message);
+
+    console.log("Decision:", decision.decision);
+    console.log("Reason:", decision.reason);
+
+    return {
+        interpretation,
+        decision
+    };
+}
+
+// SUBSCRIBE ONE NPC TO ITS INCOMING MESSAGES.
+function subscribeNPCToMessages(npc) {
+
+    if (!npc || npc.type !== "npc") {
+        return false;
+    }
+
+    // Avoid duplicate subscriptions.
+    if (npcMessageListeners.has(npc.id)) {
+        return false;
+    }
+
+    const listener = (message) => {
+        handleNPCMessage(npc.id, npc.mapId, message);
+    };
+
+    const subscribed = entityMessageManager.subscribe(
+        npc.id,
+        listener
+    );
+
+    if (!subscribed) {
+        return false;
+    }
+
+    npcMessageListeners.set(npc.id, listener);
+
+    return true;
+}
+
+// RECEIVE AND DISTRIBUTE WORLD EVENTS
+function handleWorldEvent(event) {
+
+    console.log("\nNPC MANAGER RECEIVED WORLD EVENT:");
+    console.log("Event:", event.id);
+    console.log("Type:", event.type);
+    console.log("Map:", event.mapId || "Global");
+
+    // Find NPCs that could be concerned by this event.
+    for (const mapId of worldManager.getMapIds()) {
+
+        // Ignore NPCs on other maps for now.
+        if (event.mapId && event.mapId !== mapId) {
+            continue;
+        }
+
+        const entities = worldManager.getMapEntities(mapId);
+
+        for (const entity of entities) {
+
+            if (entity.type !== "npc") {
+                continue;
+            }
+
+            const brain = npcBrains.get(entity.id);
+
+            if (!brain) {
+                continue;
+            }
+
+            // Let this individual NPC interpret the event.
+			const interpretation = npcEventHandler.handleEvent(
+				entity,
+				event
+			);
+
+			if (!interpretation) {
+				continue;
+			}
+
+			console.log(
+				`NPC ${interpretation.npcName} interpreted event:`,
+				interpretation.reaction
+			);
+			console.log("Detected by:", interpretation.detectedBy);
+			console.log(interpretation.message);
+			
+			// THE ELDER SEEKS HELP WHEN THE VILLAGE IS ATTACKED.
+			if (interpretation.reaction === "seek_help") {
+
+				const meetingPoint = entity.data.meetingPoint;
+
+				if (!meetingPoint) {
+					console.log(`NPC ${entity.id} has no meeting point.`);
+					continue;
+				}
+
+				const assigned = assignGoal(entity.id, {
+					type: "seek_help",
+					target: meetingPoint,
+					priority: 10,
+
+					// Remember which world event created this goal.
+					sourceEventId: event.id
+				});
+
+				if (assigned) {
+					console.log(
+						`NPC ${entity.id} is seeking help at:`,
+						meetingPoint
+					);
+				} else {
+					console.log(
+						`NPC ${entity.id} could not accept the seek_help goal.`
+					);
+				}
+			}
+        }
+    }
+}
+
+// HANDLE THE END OF A VILLAGE EMERGENCY
+function handleVillageSafe(event) {
+
+    console.log("\nNPC MANAGER RECEIVED WORLD EVENT:");
+    console.log("Event:", event.id);
+    console.log("Type:", event.type);
+    console.log("Map:", event.mapId || "Global");
+
+    // Find NPCs whose goals originated from this attack.
+    for (const mapId of worldManager.getMapIds()) {
+
+        if (event.mapId && event.mapId !== mapId) {
+            continue;
+        }
+
+        const entities = worldManager.getMapEntities(mapId);
+
+        for (const entity of entities) {
+
+            if (entity.type !== "npc") {
+                continue;
+            }
+
+            const brain = npcBrains.get(entity.id);
+
+            if (!brain || !brain.goal) {
+                continue;
+            }
+
+            // Only cancel goals linked to the resolved attack.
+            if (brain.goal.sourceEventId !== event.sourceEventId) {
+                continue;
+            }
+
+            console.log(
+                `NPC ${entity.id} is responding to the resolved emergency.`
+            );
+
+            cancelGoal(
+                entity.id,
+                mapId,
+                brain.goal.id
+            );
+        }
+    }
+}
+
+// START AUTONOMOUS NPC MOVEMENT
+function start(onUpdated) {
+
+    stop();
+    
+    // Subscribe the NPC manager to world events.
+	worldEventManager.subscribe("village_under_attack", handleWorldEvent);
+	worldEventManager.subscribe("village_safe", handleVillageSafe);
+    
+    // First, create every NPC's individual brain.
+    for (const mapId of worldManager.getMapIds()) {
+
+        const entities = worldManager.getMapEntities(mapId);
+
+        for (const entity of entities) {
+
+            if (entity.type !== "npc") {
+                continue;
+            }
+
+            npcBrains.set(
+                entity.id,
+                npcStateMachine.createBrain("wandering")
+            );
+            // Subscribe this NPC to incoming messages.
+			subscribeNPCToMessages(entity);
+        }
+    }
+
+    // Now that all brains exist, activate the world schedules.
+    worldClock.onHourChanged(updateRoutines);
+    updateRoutines(worldClock.getTime());
+
+    // Finally, start each NPC's independent movement timer.
+    for (const mapId of worldManager.getMapIds()) {
+
+        const entities = worldManager.getMapEntities(mapId);
+
+        for (const entity of entities) {
+
+            if (entity.type !== "npc") {
+                continue;
+            }
+
+            const initialDelay = Math.floor(
+                Math.random() * NPC_MOVE_INTERVAL
+            );
+
+            scheduleNPC(
+                entity.id,
+                mapId,
+                onUpdated,
+                initialDelay
+            );
+        }
+    }
+}
+
+// Send an event to an NPC's individual state machine.
+function sendEvent(npcId, event) {
+    const brain = npcBrains.get(npcId);
+
+    if (!brain) {
+        return false;
+    }
+
+    return npcStateMachine.transition(brain, event);
+}
+
+// APPLY A SCHEDULED STATE TO ONE NPC
+function applyScheduledState(npcId, role, hour) {
+
+    const brain = npcBrains.get(npcId);
+
+    if (!brain) {
+        return false;
+    }
+
+    const scheduledState = npcRoutines.getScheduledState(
+        role,
+        hour
+    );
+
+    if (!scheduledState || brain.state === scheduledState) {
+        return false;
+    }
+
+    // Return the NPC to idle before starting its new activity.
+    if (brain.state === "wandering") {
+        npcStateMachine.transition(brain, "stop");
+    }
+    else if (brain.state === "working") {
+        npcStateMachine.transition(brain, "finish_working");
+    }
+    else if (brain.state === "resting") {
+        npcStateMachine.transition(brain, "wake_up");
+    }
+
+    // Start the scheduled activity.
+    const events = {
+        wandering: "start_wandering",
+        working: "start_working",
+        resting: "start_resting"
+    };
+
+    const event = events[scheduledState];
+
+    if (!event) {
+        return false;
+    }
+
+    return npcStateMachine.transition(brain, event);
+}
+// UPDATE NPC ROUTINES WHEN THE WORLD HOUR CHANGES
+function updateRoutines(time) {
+
+    for (const mapId of worldManager.getMapIds()) {
+
+        const entities = worldManager.getMapEntities(mapId);
+
+        for (const entity of entities) {
+
+            if (entity.type !== "npc") {
+                continue;
+            }
+
+            const role = entity.data.role;
+
+            if (!role) {
+                continue;
+            }
+
+            applyScheduledState(
+                entity.id,
+                role,
+                time.hour
+            );
+        }
+    }
+}
+// STOP ALL NPC TIMERS
+function stop() {
+    // Unsubscribe every NPC from incoming messages.
+	for (const [npcId, listener] of npcMessageListeners) {
+
+		entityMessageManager.unsubscribe(npcId, listener);
+
+	}
+
+	npcMessageListeners.clear();
+    
+    // Unsubscribe from world events.
+    worldEventManager.unsubscribe(
+        "village_under_attack",
+        handleWorldEvent
+    );
+    worldEventManager.unsubscribe(
+		"village_safe",
+		handleVillageSafe
+	);
+
+    // Stop all NPC movement timers.
+    for (const timer of npcTimers.values()) {
+        clearTimeout(timer);
+    }
+
+    npcTimers.clear();
+}
+
+function getBrain(npcId) {
+    return npcBrains.get(npcId) || null;
+}
+
+module.exports = {
+    chooseRandomMove,
+    updateNPC,
+    start,
+    stop,
+    sendEvent,
+    applyScheduledState,
+    assignGoal,
+    updateNPCGoal,
+    cancelGoal,
+    getBrain,
+    moveNPCAlongPath,
+    scheduleNPC
+};

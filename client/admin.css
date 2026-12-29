@@ -1,0 +1,189 @@
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    padding: 0;
+    background: #151b26;
+    color: #e8edf5;
+    font-family: Arial, sans-serif;
+}
+
+header {
+    background: #202b3b;
+    padding: 22px 35px;
+    border-bottom: 3px solid #4779b8;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+header h1 {
+    margin: 0;
+    letter-spacing: 3px;
+}
+
+header span {
+    color: #8eb9ed;
+    font-size: 13px;
+    letter-spacing: 2px;
+}
+
+main {
+    width: 90%;
+    max-width: 900px;
+    margin: 50px auto;
+}
+
+section {
+    background: #202b3b;
+    padding: 28px;
+    margin-bottom: 25px;
+    border-radius: 8px;
+}
+
+h2, h3 {
+    margin-top: 0;
+}
+
+label {
+    display: block;
+    margin-top: 18px;
+    margin-bottom: 7px;
+}
+
+input {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid #46566b;
+    border-radius: 5px;
+    background: #151b26;
+    color: white;
+    font-size: 16px;
+}
+
+button {
+    padding: 12px 20px;
+    margin-top: 20px;
+    border: none;
+    border-radius: 5px;
+    background: #4779b8;
+    color: white;
+    font-size: 15px;
+    cursor: pointer;
+}
+
+button:hover {
+    background: #5b91d2;
+}
+
+#message {
+    color: #ff8585;
+    margin-top: 18px;
+}
+
+.dashboardMenu {
+    display: flex;
+    gap: 15px;
+    flex-wrap: wrap;
+}
+
+#adminInfo {
+    color: #8eb9ed;
+}
+.stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 15px;
+    margin: 25px 0;
+}
+
+.statBox {
+    background: #151b26;
+    padding: 20px;
+    border-radius: 7px;
+    text-align: center;
+    border: 1px solid #46566b;
+}
+
+.statBox h3 {
+    font-size: 14px;
+    color: #8eb9ed;
+}
+
+.statBox p {
+    font-size: 30px;
+    font-weight: bold;
+    margin-bottom: 0;
+}
+
+.tableContainer {
+    overflow-x: auto;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 20px;
+    font-size: 13px;
+}
+
+th, td {
+    padding: 12px;
+    text-align: left;
+    border-bottom: 1px solid #46566b;
+    white-space: nowrap;
+}
+
+th {
+    color: #8eb9ed;
+    background: #151b26;
+}
+/* ROLE MANAGEMENT CONTROLS */
+/* ROLE MANAGEMENT TABLE */
+
+.tableContainer {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    position: relative;
+}
+
+table {
+    width: max-content;
+    min-width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+
+th:last-child,
+td:last-child {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    background: #202b3b;
+    min-width: 165px;
+}
+
+th:last-child {
+    background: #151b26;
+    z-index: 3;
+}
+
+td:last-child select {
+    width: 75px;
+    padding: 6px;
+    margin-right: 4px;
+    background: #151b26;
+    color: white;
+    border: 1px solid #46566b;
+    border-radius: 4px;
+}
+
+td:last-child button {
+    padding: 7px 8px;
+    margin: 0;
+    font-size: 12px;
+    white-space: nowrap;
+}

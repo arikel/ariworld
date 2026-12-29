@@ -1,0 +1,1011 @@
+
+//const SERVER_URL = "ws://localhost:3000";
+const SERVER_URL = "ws://192.168.1.197:3000";
+let ws = null;
+let authenticated = false;
+let currentUser = null;
+let currentMap = null;
+let mapEntities = [];
+let currentCharacter = null;
+let otherCharacters = [];
+let movementPending = false;
+let movementDirection = null;
+let movementKeyDown = false;
+let movementKey = null;
+let movementRepeatTimer = null;
+let pressedMovementKeys = new Set();
+let movementSentAt = 0;
+
+// Interface elements
+const connectionStatus = document.getElementById("connectionStatus");
+const messageBox = document.getElementById("message");
+
+const authScreen = document.getElementById("authScreen");
+const characterScreen = document.getElementById("characterScreen");
+const gameScreen = document.getElementById("gameScreen");
+
+const loginForm = document.getElementById("loginForm");
+const registerForm = document.getElementById("registerForm");
+const characterCreateForm = document.getElementById("characterCreateForm");
+
+const loginTab = document.getElementById("loginTab");
+const registerTab = document.getElementById("registerTab");
+
+const characterList = document.getElementById("characterList");
+const characterNameInput = document.getElementById("characterName");
+const gameCharacterName = document.getElementById("gameCharacterName");
+const gameCharacterInfo = document.getElementById("gameCharacterInfo");
+const returnToCharactersButton = document.getElementById("returnToCharactersButton");
+
+// CONNECT TO SERVER
+function connect() {
+
+    connectionStatus.textContent = "Connecting...";
+
+    ws = new WebSocket(SERVER_URL);
+
+    ws.addEventListener("open", () => {
+
+        connectionStatus.textContent = "Connected";
+        connectionStatus.style.color = "#5c5";
+
+    });
+
+    ws.addEventListener("message", (event) => {
+
+        const response = JSON.parse(event.data);
+
+        console.log("Server:", response);
+
+        handleMessage(response);
+
+    });
+
+    ws.addEventListener("close", () => {
+
+        connectionStatus.textContent = "Disconnected";
+        connectionStatus.style.color = "#e55";
+
+        authenticated = false;
+        currentUser = null;
+
+        authScreen.hidden = false;
+        characterScreen.hidden = true;
+        gameScreen.hidden = true;
+
+        characterList.replaceChildren();
+		currentMap = null;
+		currentCharacter = null;
+		otherCharacters = [];
+		movementPending = false;
+    });
+
+    ws.addEventListener("error", (error) => {
+
+        console.error("WebSocket error:", error);
+
+        showMessage("Connection error.");
+
+    });
+
+}
+
+
+// SEND MESSAGE
+function sendMessage(data) {
+
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+
+        showMessage("Not connected to server.");
+        return false;
+
+    }
+
+    ws.send(JSON.stringify(data));
+
+    return true;
+
+}
+
+
+// HANDLE SERVER RESPONSES
+function handleMessage(response) {
+
+    switch (response.type) {
+		case "entity_added":
+
+            if (response.entity) {
+
+                const existingIndex = mapEntities.findIndex(
+                    entity => entity.id === response.entity.id
+                );
+
+                if (existingIndex === -1) {
+                    mapEntities.push(response.entity);
+                } else {
+                    mapEntities[existingIndex] = response.entity;
+                }
+
+                mapRenderer.render(
+                    currentMap,
+                    currentCharacter,
+                    otherCharacters,
+                    mapEntities
+                );
+            }
+
+            break;
+
+		case "entity_updated":
+
+			if (response.entity) {
+
+				const existingIndex = mapEntities.findIndex(
+					entity => entity.id === response.entity.id
+				);
+
+				if (existingIndex !== -1) {
+					mapEntities[existingIndex] = response.entity;
+				} else {
+					mapEntities.push(response.entity);
+				}
+
+				mapRenderer.render(
+					currentMap,
+					currentCharacter,
+					otherCharacters,
+					mapEntities
+				);
+			}
+
+			break;
+        
+		case "entity_removed":
+
+            if (response.entityId) {
+
+                mapEntities = mapEntities.filter(
+                    entity => entity.id !== response.entityId
+                );
+
+                mapRenderer.render(
+                    currentMap,
+                    currentCharacter,
+                    otherCharacters,
+                    mapEntities
+                );
+            }
+
+            break;
+            
+        case "welcome":
+
+            console.log(response.message);
+
+            break;
+
+
+        case "register_success":
+
+            showMessage(response.message);
+
+            registerForm.reset();
+
+            showLogin();
+
+            break;
+
+
+        case "register_error":
+
+            showMessage(response.message);
+
+            break;
+
+
+        case "login_success":
+
+            authenticated = true;
+
+            currentUser = {
+                accountId: response.accountId,
+                username: response.username,
+                role: response.role
+            };
+
+            authScreen.hidden = true;
+            characterScreen.hidden = false;
+            gameScreen.hidden = true;
+
+            document.getElementById("playerInfo").textContent =
+                "Username: " + currentUser.username +
+                " | Account ID: " + currentUser.accountId +
+                " | Role: " + currentUser.role.toUpperCase();
+
+            showMessage("");
+
+            console.log("Logged in user:", currentUser);
+
+            loadCharacters();
+
+            break;
+
+
+        case "login_error":
+
+            showMessage(response.message);
+
+            break;
+
+
+        case "character_list_result":
+
+            renderCharacters(response.characters);
+
+            break;
+
+        case "character_select_result":
+
+			if (!response.success) {
+				showMessage(response.message);
+				break;
+			}
+
+			console.log("Received map data:", response.map);
+            const character = response.character;
+            mapEntities = Array.isArray(response.mapEntities)
+				? response.mapEntities
+				: [];
+			
+			
+			if (
+				!response.map ||
+				!Array.isArray(response.map.tiles) ||
+				response.map.tiles.length !== response.map.height ||
+				!response.map.tileTypes
+				) {
+					showMessage("The server did not provide valid map data.");
+					return;
+				}
+			
+			currentMap = response.map;
+			currentCharacter = character;
+			otherCharacters = Array.isArray(response.otherCharacters)
+				? response.otherCharacters
+				: [];
+			console.log("Received map entities:", mapEntities);
+			
+            gameCharacterName.textContent = character.name;
+
+			gameCharacterInfo.textContent =
+				"Map: " + character.map_id +
+				" | Position: " + character.x + ", " + character.y +
+				" | Level: " + character.level +
+				" | HP: " + character.hp +
+				" | MP: " + character.mp;
+
+			characterScreen.hidden = true;
+			gameScreen.hidden = false;
+
+			// Draw the map and player
+			const rendered = window.mapRenderer.render(
+				response.map,
+				character,
+				otherCharacters,
+				mapEntities
+			);
+			
+			if (!rendered) {
+				showMessage("The map could not be displayed.");
+				return;
+			}
+
+			showMessage("");
+
+            break;
+		
+		case "player_move_result":
+
+			movementPending = false;
+			
+			//console.log("MOVE ACK:", movementKeyDown, movementDirection);
+			console.log(
+				"MOVE ACK:",
+				"direction:", movementDirection,
+				"elapsed:", Math.round(performance.now() - movementSentAt),
+				"next key:", movementKey
+			);
+			
+			
+			if (!response.success) {
+
+				movementDirection = {
+					x: 0,
+					y: 0
+				};
+
+				for (const key of pressedMovementKeys) {
+					movementDirection.x += movementKeys[key].x;
+					movementDirection.y += movementKeys[key].y;
+				}
+
+				movementDirection.x = Math.sign(movementDirection.x);
+				movementDirection.y = Math.sign(movementDirection.y);
+
+				//showMessage(response.message);
+				//break;
+				showMessage(response.message);
+
+				// If the player is still holding a direction, try again.
+				if (
+					movementKey !== null &&
+					movementDirection &&
+					(movementDirection.x !== 0 || movementDirection.y !== 0)
+				) {
+					clearTimeout(movementRepeatTimer);
+
+					movementRepeatTimer = setTimeout(() => {
+
+						if (
+							movementKey !== null &&
+							movementDirection &&
+							(movementDirection.x !== 0 || movementDirection.y !== 0)
+						) {
+							moveCharacter(
+								movementDirection.x,
+								movementDirection.y
+							);
+						}
+
+					}, 120);
+				}
+
+				break;
+			}
+			
+			
+			// Make sure this response belongs to our selected character.
+			if (
+				!currentCharacter ||
+				response.characterId !== currentCharacter.id
+			) {
+				break;
+			}
+			
+			
+            // Handle a successful map transition.
+            if (response.mapTransition) {
+
+                if (
+                    !response.map ||
+                    !Array.isArray(response.map.tiles) ||
+                    response.map.tiles.length !== response.map.height ||
+                    !response.map.tileTypes ||
+                    !response.character
+                ) {
+                    showMessage("The server returned invalid map data.");
+                    break;
+                }
+
+                currentMap = response.map;
+                currentCharacter = response.character;
+
+                otherCharacters = Array.isArray(response.otherCharacters)
+					? response.otherCharacters
+					: [];
+				mapEntities = Array.isArray(response.mapEntities)
+					? response.mapEntities
+					: [];
+
+                // Stop any movement carried over from the previous map.
+                clearTimeout(movementRepeatTimer);
+                movementDirection = null;
+                movementKey = null;
+                movementKeyDown = false;
+                pressedMovementKeys.clear();
+
+                gameCharacterInfo.textContent =
+                    "Map: " + currentCharacter.map_id +
+                    " | Position: " + currentCharacter.x + ", " + currentCharacter.y +
+                    " | Level: " + currentCharacter.level +
+                    " | HP: " + currentCharacter.hp +
+                    " | MP: " + currentCharacter.mp;
+
+                window.mapRenderer.render(
+                    currentMap,
+                    currentCharacter,
+                    otherCharacters,
+                    mapEntities
+                );
+
+                showMessage("Entered " + currentMap.name + ".");
+
+                break;
+            }
+
+			
+			// Validate the position received from the server.
+			if (
+				!currentMap ||
+				!Number.isSafeInteger(response.x) ||
+				!Number.isSafeInteger(response.y) ||
+				response.x < 0 ||
+				response.y < 0 ||
+				response.x >= currentMap.width ||
+				response.y >= currentMap.height
+			) {
+				showMessage("The server returned an invalid position.");
+				movementDirection = null;
+				break;
+			}
+
+			// Apply the server-approved position.
+			currentCharacter.x = response.x;
+			currentCharacter.y = response.y;
+
+			// Apply the server-authoritative movement direction.
+			if (!currentCharacter.movement) {
+				currentCharacter.movement = {
+					moving: false,
+					direction: "down"
+				};
+			}
+
+			if (
+				["up", "down", "left", "right"].includes(response.direction)
+			) {
+				currentCharacter.movement.direction = response.direction;
+			}
+
+			currentCharacter.movement.moving = true;
+
+			// Redraw the map.
+			window.mapRenderer.render(
+				currentMap,
+				currentCharacter,
+				otherCharacters,
+				mapEntities
+			);
+
+			gameCharacterInfo.textContent =
+				"Map: " + currentCharacter.map_id +
+				" | Position: " + currentCharacter.x + ", " + currentCharacter.y +
+				" | Level: " + currentCharacter.level +
+				" | HP: " + currentCharacter.hp +
+				" | MP: " + currentCharacter.mp;
+
+			showMessage("");
+			
+			// Continue walking if a direction key is still held.
+			if (movementKey !== null && movementDirection) {
+
+				clearTimeout(movementRepeatTimer);
+
+				const movementInterval =
+					movementDirection.x !== 0 && movementDirection.y !== 0
+						? 170
+						: 120;
+
+				const elapsed = performance.now() - movementSentAt;
+				const remainingDelay = Math.max(0, movementInterval - elapsed + 20);
+
+				movementRepeatTimer = setTimeout(() => {
+
+					if (movementKey !== null && movementDirection) {
+						moveCharacter(
+							movementDirection.x,
+							movementDirection.y
+						);
+					}
+
+				}, remainingDelay);
+
+			}
+
+			break;
+			
+
+        case "character_create_result":
+
+            showMessage(response.message);
+
+
+			if (!response.success) {
+				movementPending = false;
+				movementKeyDown = false;
+				movementDirection = null;
+				showMessage(response.message);
+				break;
+			}
+            break;
+
+
+        case "character_delete_result":
+
+            showMessage(response.message);
+
+            if (response.success) {
+
+                loadCharacters();
+
+            }
+
+            break;
+
+
+        case "character_error":
+
+            showMessage(response.message);
+
+            break;
+
+
+        case "error":
+
+            showMessage(response.message);
+
+            break;
+
+
+        default:
+
+            console.log("Unknown server response:", response);
+
+    }
+
+}
+
+
+// LOAD CHARACTERS
+function loadCharacters() {
+
+    if (!authenticated) {
+        return;
+    }
+
+    characterList.textContent = "Loading characters...";
+
+    sendMessage({
+        type: "character_list"
+    });
+
+}
+
+
+// DISPLAY CHARACTERS
+function renderCharacters(characters) {
+
+    characterList.replaceChildren();
+
+    if (!Array.isArray(characters)) {
+
+        characterList.textContent = "Unable to load characters.";
+        return;
+
+    }
+
+    if (characters.length === 0) {
+
+        const emptyMessage = document.createElement("p");
+
+        emptyMessage.textContent =
+            "You don't have any characters yet. Create your first character below!";
+
+        characterList.appendChild(emptyMessage);
+
+        return;
+
+    }
+
+    characters.forEach((character) => {
+
+        const card = document.createElement("div");
+        card.className = "character-card";
+
+        const details = document.createElement("div");
+        details.className = "character-details";
+
+        const name = document.createElement("h3");
+        name.textContent = character.name;
+
+        const stats = document.createElement("p");
+
+        stats.textContent =
+            "Level: " + character.level +
+            " | HP: " + character.hp +
+            " | MP: " + character.mp;
+
+        const playButton = document.createElement("button");
+
+        playButton.type = "button";
+        playButton.textContent = "Play";
+        playButton.className = "play-character";
+        playButton.dataset.characterId = character.id;
+
+        const deleteButton = document.createElement("button");
+
+        deleteButton.type = "button";
+        deleteButton.textContent = "Delete";
+        deleteButton.className = "delete-character";
+        deleteButton.dataset.characterId = character.id;
+
+        details.appendChild(name);
+        details.appendChild(stats);
+
+        card.appendChild(details);
+        card.appendChild(playButton);
+        card.appendChild(deleteButton);
+
+        characterList.appendChild(card);
+
+    });
+
+}
+
+
+// DELETE CHARACTER BUTTONS
+
+/*
+characterList.addEventListener("click", (event) => {
+
+    const button = event.target.closest(".delete-character");
+
+    if (!button) {
+        return;
+    }
+
+    const characterId = Number(button.dataset.characterId);
+
+    if (!Number.isSafeInteger(characterId) || characterId < 1) {
+
+        showMessage("Invalid character ID.");
+        return;
+
+    }
+
+    const confirmed = confirm(
+        "Are you sure you want to permanently delete this character?"
+    );
+
+    if (!confirmed) {
+        return;
+    }
+
+    sendMessage({
+        type: "character_delete",
+        characterId: characterId
+    });
+
+});
+*/
+
+
+// CHARACTER BUTTONS: PLAY AND DELETE
+characterList.addEventListener("click", (event) => {
+
+    const playButton = event.target.closest(".play-character");
+
+    if (playButton) {
+
+        const characterId = Number(playButton.dataset.characterId);
+
+        if (!Number.isSafeInteger(characterId) || characterId < 1) {
+            showMessage("Invalid character ID.");
+            return;
+        }
+
+        showMessage("Loading character...");
+
+        sendMessage({
+            type: "character_select",
+            characterId: characterId
+        });
+
+        return;
+    }
+
+    const deleteButton = event.target.closest(".delete-character");
+
+    if (!deleteButton) {
+        return;
+    }
+
+    const characterId = Number(deleteButton.dataset.characterId);
+
+    if (!Number.isSafeInteger(characterId) || characterId < 1) {
+        showMessage("Invalid character ID.");
+        return;
+    }
+
+    const confirmed = confirm(
+        "Are you sure you want to permanently delete this character?"
+    );
+
+    if (!confirmed) {
+        return;
+    }
+
+    sendMessage({
+        type: "character_delete",
+        characterId: characterId
+    });
+
+});
+
+
+// DISPLAY MESSAGE
+function showMessage(text) {
+
+    messageBox.textContent = text;
+
+}
+
+
+// SHOW LOGIN
+function showLogin() {
+
+    loginForm.hidden = false;
+    registerForm.hidden = true;
+
+    loginTab.classList.add("active");
+    registerTab.classList.remove("active");
+
+}
+
+
+// SHOW REGISTRATION
+function showRegister() {
+
+    loginForm.hidden = true;
+    registerForm.hidden = false;
+
+    loginTab.classList.remove("active");
+    registerTab.classList.add("active");
+
+}
+
+
+// TAB EVENTS
+loginTab.addEventListener("click", () => {
+
+    showLogin();
+    showMessage("");
+
+});
+
+registerTab.addEventListener("click", () => {
+
+    showRegister();
+    showMessage("");
+
+});
+
+
+// LOGIN FORM
+loginForm.addEventListener("submit", (event) => {
+
+    event.preventDefault();
+
+    sendMessage({
+
+        type: "login",
+
+        username: document.getElementById("loginUsername").value,
+
+        password: document.getElementById("loginPassword").value
+
+    });
+
+});
+
+
+// REGISTRATION FORM
+registerForm.addEventListener("submit", (event) => {
+
+    event.preventDefault();
+
+    sendMessage({
+
+        type: "register",
+
+        username: document.getElementById("registerUsername").value,
+
+        password: document.getElementById("registerPassword").value,
+
+        email: document.getElementById("registerEmail").value
+
+    });
+
+});
+
+
+// CREATE CHARACTER FORM
+characterCreateForm.addEventListener("submit", (event) => {
+
+    event.preventDefault();
+
+    if (!authenticated) {
+        showMessage("You must log in first.");
+        return;
+    }
+
+    const name = characterNameInput.value.trim();
+
+    sendMessage({
+
+        type: "character_create",
+        name: name
+
+    });
+
+});
+
+
+// DISCONNECT
+document.getElementById("logoutButton").addEventListener("click", () => {
+
+    authenticated = false;
+
+    if (ws) {
+        ws.close();
+    }
+
+});
+
+// RETURN TO CHARACTER SELECTION
+returnToCharactersButton.addEventListener("click", () => {
+
+    gameScreen.hidden = true;
+    characterScreen.hidden = false;
+
+    showMessage("");
+
+    loadCharacters();
+
+});
+
+
+
+// MOVE CHARACTER
+function moveCharacter(dx, dy) {
+
+    if (!currentMap || !currentCharacter) {
+        return;
+    }
+
+    if (movementPending) {
+        return;
+    }
+
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+        showMessage("Not connected to server.");
+        return;
+    }
+
+    movementPending = true;
+	movementSentAt = performance.now();
+    const sent = sendMessage({
+        type: "player_move",
+        dx: dx,
+        dy: dy
+    });
+	
+	//console.log("MOVE ACKNOWLEDGED", response.x, response.y, movementDirection);
+    console.log("MOVE SENT:", dx, dy, "KEY DOWN:", movementKeyDown);
+    if (!sent) {
+        movementPending = false;
+    }
+
+}
+
+
+// KEYBOARD MOVEMENT
+
+const movementKeys = {
+
+    KeyW: { x: 0, y: -1 },
+    KeyA: { x: -1, y: 0 },
+    KeyS: { x: 0, y: 1 },
+    KeyD: { x: 1, y: 0 },
+
+    ArrowUp: { x: 0, y: -1 },
+    ArrowLeft: { x: -1, y: 0 },
+    ArrowDown: { x: 0, y: 1 },
+    ArrowRight: { x: 1, y: 0 }
+
+};
+
+// KEYDOWN
+document.addEventListener("keydown", (event) => {
+
+    if (gameScreen.hidden) return;
+    if (event.target.closest("input, textarea, select")) return;
+
+    if (!movementKeys[event.code]) return;
+
+    event.preventDefault();
+	
+	
+    //const alreadyMoving = pressedMovementKeys.size > 0;
+    //const alreadyMoving = pressedMovementKeys.size > 0;
+    const shouldStartMovement =
+		pressedMovementKeys.size === 0 ||
+		movementDirection === null;
+	
+	pressedMovementKeys.add(event.code);
+
+    movementDirection = {
+        x: 0,
+        y: 0
+    };
+
+    for (const key of pressedMovementKeys) {
+        movementDirection.x += movementKeys[key].x;
+        movementDirection.y += movementKeys[key].y;
+    }
+
+    movementDirection.x = Math.sign(movementDirection.x);
+    movementDirection.y = Math.sign(movementDirection.y);
+
+    movementKeyDown = true;
+    movementKey = event.code;
+	/*
+	if (!alreadyMoving && !movementPending && !event.repeat) {
+		moveCharacter(movementDirection.x, movementDirection.y);
+	}
+	
+	
+	if (!movementPending && !event.repeat) {
+		moveCharacter(movementDirection.x, movementDirection.y);
+	}
+	*/
+	
+	if (shouldStartMovement && !movementPending && !event.repeat) {
+		moveCharacter(movementDirection.x, movementDirection.y);
+	}
+});
+
+// KEYUP
+document.addEventListener("keyup", (event) => {
+
+    if (!movementKeys[event.code]) return;
+
+    pressedMovementKeys.delete(event.code);
+
+    movementDirection = {
+        x: 0,
+        y: 0
+    };
+
+    for (const key of pressedMovementKeys) {
+        movementDirection.x += movementKeys[key].x;
+        movementDirection.y += movementKeys[key].y;
+    }
+
+    movementDirection.x = Math.sign(movementDirection.x);
+    movementDirection.y = Math.sign(movementDirection.y);
+
+    movementKeyDown = pressedMovementKeys.size > 0;
+    movementKey = pressedMovementKeys.size > 0
+        ? [...pressedMovementKeys].pop()
+        : null;
+
+    console.log("KEYS HELD:", [...pressedMovementKeys]);
+
+});
+
+// STOP WHEN WINDOW LOSES FOCUS
+window.addEventListener("blur", () => {
+
+    pressedMovementKeys.clear();
+
+    movementKey = null;
+    movementDirection = null;
+    movementKeyDown = false;
+
+});
+
+
+
+// START
+connect();

@@ -1,0 +1,121 @@
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Ariworld Admin</title>
+
+    <link rel="stylesheet" href="admin.css">
+</head>
+
+<body>
+
+    <header>
+        <h1>ARIWORLD</h1>
+        <span>ADMINISTRATION</span>
+    </header>
+
+    <main>
+
+        <!-- LOGIN -->
+        <section id="loginScreen">
+
+            <h2>Administrator Login</h2>
+
+            <form id="adminLoginForm">
+
+                <label for="username">Username</label>
+                <input type="text" id="username" required>
+
+                <label for="password">Password</label>
+                <input type="password" id="password" required>
+
+                <button type="submit">Login</button>
+
+            </form>
+
+            <p id="message"></p>
+
+        </section>
+
+
+        <!-- DASHBOARD -->
+        <section id="dashboard" hidden>
+
+            <h2>Admin Dashboard</h2>
+
+            <p id="adminInfo"></p>
+
+            <div class="stats">
+
+                <div class="statBox">
+                    <h3>Total Accounts</h3>
+                    <p id="totalAccounts">-</p>
+                </div>
+
+                <div class="statBox">
+                    <h3>Players</h3>
+                    <p id="totalPlayers">-</p>
+                </div>
+
+                <div class="statBox">
+                    <h3>Administrators</h3>
+                    <p id="totalAdmins">-</p>
+                </div>
+
+            </div>
+
+            <div class="dashboardMenu">
+
+                <button id="playersButton">
+                    Player Management
+                </button>
+
+                <button id="logoutButton">
+                    Logout
+                </button>
+
+            </div>
+
+
+            <!-- PLAYER MANAGEMENT -->
+            <section id="playerManagement" hidden>
+
+                <h3>Registered Accounts</h3>
+
+                <div class="tableContainer">
+
+                    <table>
+
+                        <thead>
+							<tr>
+								<th>ID</th>
+								<th>Username</th>
+								<th>Email</th>
+								<th>Role</th>
+								<th>Status</th>
+								<th>Created</th>
+								<th>Last Login</th>
+								<th>Actions</th>
+							</tr>
+                        </thead>
+
+                        <tbody id="accountList"></tbody>
+
+                    </table>
+
+                </div>
+
+            </section>
+
+        </section>
+
+    </main>
+
+    <script src="admin.js"></script>
+
+</body>
+</html>
