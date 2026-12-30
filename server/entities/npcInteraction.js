@@ -57,14 +57,14 @@ function initiateInteraction(npc, target) {
 		return null;
 	}
 
-	// PREVENT DUPLICATE ACTIVE INTERACTIONS.
+	// REUSE AN EXISTING ACTIVE INTERACTION.
 	for (const interaction of activeInteractions.values()) {
 		if (
 			interaction.npcId === npc.id &&
 			interaction.targetId === target.id &&
 			interaction.status === "active"
 		) {
-			return null;
+			return interaction;
 		}
 	}
 
@@ -79,7 +79,12 @@ function initiateInteraction(npc, target) {
 		y: npc.y,
 		startedAt: Date.now(),
 		endedAt: null,
-		status: "active"
+		status: "active",
+		conversation: {
+			messages: [],
+			started: false,
+			lastMessageAt: null
+		}
 	};
 
 	activeInteractions.set(interaction.id, interaction);
@@ -216,6 +221,38 @@ function cancelEntityInteractions(entityId) {
 	return cancelledCount;
 }
 
+// ADD A MESSAGE TO AN ACTIVE CONVERSATION.
+function addConversationMessage(interactionId, speakerId, speakerName, text) {
+
+	if (
+		typeof interactionId !== "string" ||
+		typeof speakerId !== "string" ||
+		typeof speakerName !== "string" ||
+		typeof text !== "string" ||
+		!text.trim()
+	) {
+		return false;
+	}
+
+	const interaction = activeInteractions.get(interactionId);
+
+	if (!interaction || interaction.status !== "active") {
+		return false;
+	}
+
+	const message = {
+		speakerId: speakerId,
+		speakerName: speakerName,
+		text: text.trim(),
+		timestamp: Date.now()
+	};
+
+	interaction.conversation.messages.push(message);
+	interaction.conversation.started = true;
+	interaction.conversation.lastMessageAt = message.timestamp;
+
+	return message;
+}
 
 module.exports = {
 	initiateInteraction,
@@ -225,5 +262,6 @@ module.exports = {
 	getInteraction,
 	getEntityInteractions,
 	cancelEntityInteractions,
-	validateInteraction
+	validateInteraction,
+	addConversationMessage
 };

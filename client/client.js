@@ -45,12 +45,16 @@ const chatInput = document.getElementById("chatInput");
 const chatMessages = document.getElementById("chatMessages");
 
 const chatTabs = document.getElementById("chatTabs");
+
+const chatNotice = document.getElementById("chatNotice");
+
 const localChatTab = document.getElementById("localChatTab");
 
 // ENTITY ACTION MENU
 const entityActionMenu = document.getElementById("entityActionMenu");
 const entityActionTitle = document.getElementById("entityActionTitle");
 const entityActionButtons = document.getElementById("entityActionButtons");
+const entityActionDetails = document.getElementById("entityActionDetails");
 
 // CURRENTLY SELECTED CHAT
 let activeChatId = "local";
@@ -264,7 +268,31 @@ function handleMessage(response) {
 
 			break;
 
+		case "conversation_start_result":
 
+			if (!response.success) {
+				showMessage(response.message);
+				break;
+			}
+
+			// CREATE OR REUSE THE NPC CONVERSATION TAB.
+			const npcChatId = createNPCChatTab(
+				response.npcId,
+				response.npcName
+			);
+
+			// SELECT THE NPC CONVERSATION.
+			selectChatTab(npcChatId);
+
+			// DISPLAY THE NPC'S GREETING.
+			displayChatMessage(
+				response.npcName,
+				response.greeting,
+				npcChatId
+			);
+
+			break;
+			
 		case "private_chat_error":
 
 			showMessage(response.message);
@@ -1011,6 +1039,7 @@ function displayEntityActionMenu(entity) {
 	if (!entity) {
 		entityActionMenu.hidden = true;
 		entityActionButtons.replaceChildren();
+		entityActionDetails.replaceChildren();
 		return;
 	}
 
@@ -1019,6 +1048,9 @@ function displayEntityActionMenu(entity) {
 
 	// CLEAR PREVIOUS ACTIONS.
 	entityActionButtons.replaceChildren();
+	
+	// CLEAR PREVIOUS ENTITY DETAILS.
+	entityActionDetails.replaceChildren();
 
 	let actions = [];
 
@@ -1040,17 +1072,115 @@ function displayEntityActionMenu(entity) {
 
 	// CREATE THE ACTION BUTTONS.
 	for (const action of actions) {
-
 		const button = document.createElement("button");
 
 		button.type = "button";
 		button.textContent = action;
+		button.dataset.action = action.toLowerCase().replace(" ", "_");
+		button.dataset.entityId = entity.id;
+
+		// EXECUTE THE SELECTED ACTION.
+		button.addEventListener("click", () => {
+			handleEntityAction(
+				button.dataset.action,
+				button.dataset.entityId
+			);
+		});
 
 		entityActionButtons.appendChild(button);
 	}
 
 	entityActionMenu.hidden = false;
 }
+
+// INSPECT A SELECTED ENTITY
+function inspectEntity(entity) {
+
+	if (!entity) return;
+
+	const details = [
+		`Type: ${entity.type}`,
+		`Position: ${entity.x}, ${entity.y}`,
+		`Map: ${entity.mapId}`
+	];
+
+	entityActionDetails.replaceChildren();
+
+	const description = document.createElement("div");
+
+	description.textContent = details.join(" | ");
+	description.style.fontSize = "12px";
+	description.style.lineHeight = "1.5";
+
+	entityActionDetails.appendChild(description);
+}
+
+// START A CONVERSATION WITH AN NPC
+function startNPCConversation(npc) {
+
+	if (!npc || npc.type !== "npc") {
+		return;
+	}
+
+	const sent = sendMessage({
+		type: "conversation_start",
+		npcId: npc.id
+	});
+
+	if (!sent) {
+		showMessage("Unable to start conversation.");
+	}
+}
+
+// HANDLE CONTEXTUAL ENTITY ACTIONS
+function handleEntityAction(action, entityId) {
+
+	const entity = mapEntities.find(
+		entity => entity.id === entityId
+	);
+
+	if (!entity) {
+		showMessage("That entity is no longer available.");
+		return;
+	}
+
+	switch (action) {
+		case "talk":
+
+			if (entity.type === "npc") {
+				startNPCConversation(entity);
+			}
+
+			break;
+			
+		case "private_message":
+
+			if (entity.type === "player") {
+
+				// EXTRACT THE CHARACTER ID FROM THE ENTITY ID.
+				const playerId = entity.id.replace("player:", "");
+
+				// CREATE OR REUSE THE PRIVATE CHAT TAB.
+				const chatId = createPrivateChatTab(
+					playerId,
+					entity.name
+				);
+
+				// OPEN THE PRIVATE CONVERSATION.
+				selectChatTab(chatId);
+			}
+
+			break;
+
+		case "inspect":
+			inspectEntity(entity);
+			break;
+		
+		default:
+			console.warn("Unknown entity action:", action);
+	}
+}
+
 
 // SELECT A CHAT TAB
 function selectChatTab(chatId) {
@@ -1062,17 +1192,41 @@ function selectChatTab(chatId) {
 		tab.classList.remove("active");
 	});
 
+	document.querySelectorAll(".chat-tab-close").forEach(button => {
+		button.classList.remove("active");
+	});
+
 	const selectedTab = document.querySelector(
 		`.chat-tab[data-chat-id="${chatId}"]`
 	);
 
 	if (selectedTab) {
 		selectedTab.classList.add("active");
+
+		const tabContainer = selectedTab.closest(
+			".private-chat-tab"
+		);
+
+		if (tabContainer) {
+			const closeButton = tabContainer.querySelector(
+				".chat-tab-close"
+			);
+
+			closeButton.classList.add("active");
+		}
+	}
+
+	// UPDATE THE CONVERSATION NOTICE.
+	if (chatId === "local") {
+		chatNotice.hidden = true;
+	} else {
+		chatNotice.hidden = false;
+		chatNotice.textContent =
+			`Private conversation with ${selectedTab.textContent}`;
 	}
 
 	// DISPLAY THE SELECTED CONVERSATION.
 	displayChatHistory(chatId);
-
 }
 
 // CREATE A PRIVATE CHAT TAB
@@ -1089,10 +1243,16 @@ function createPrivateChatTab(playerId, playerName) {
 		return chatId;
 	}
 
-	// CREATE THE MESSAGE HISTORY.
-	chatHistories.set(chatId, []);
+	// PRESERVE EXISTING MESSAGE HISTORY.
+	if (!chatHistories.has(chatId)) {
+		chatHistories.set(chatId, []);
+	}
 
-	// CREATE THE TAB BUTTON.
+	// CREATE THE TAB CONTAINER.
+	const tabContainer = document.createElement("div");
+	tabContainer.className = "private-chat-tab";
+
+	// CREATE THE CONVERSATION BUTTON.
 	const tab = document.createElement("button");
 
 	tab.type = "button";
@@ -1100,17 +1260,109 @@ function createPrivateChatTab(playerId, playerName) {
 	tab.dataset.chatId = chatId;
 	tab.textContent = playerName;
 
-	// SELECT THIS CONVERSATION WHEN CLICKED.
 	tab.addEventListener("click", () => {
 		selectChatTab(chatId);
 	});
 
-	// ADD THE TAB TO THE CHAT INTERFACE.
-	chatTabs.appendChild(tab);
+	// CREATE THE CLOSE BUTTON.
+	const closeButton = document.createElement("button");
+
+	closeButton.type = "button";
+	closeButton.className = "chat-tab-close";
+	closeButton.textContent = "×";
+	closeButton.title = "Close conversation";
+	closeButton.setAttribute(
+		"aria-label",
+		`Close conversation with ${playerName}`
+	);
+
+	closeButton.addEventListener("click", () => {
+
+		// RETURN TO LOCAL CHAT IF THIS TAB IS ACTIVE.
+		if (activeChatId === chatId) {
+			selectChatTab("local");
+		}
+
+		// REMOVE THE VISIBLE TAB.
+		tabContainer.remove();
+
+	});
+
+	// ASSEMBLE THE TAB.
+	tabContainer.appendChild(tab);
+	tabContainer.appendChild(closeButton);
+
+	chatTabs.appendChild(tabContainer);
 
 	return chatId;
-
 }
+
+// CREATE AN NPC CONVERSATION TAB
+function createNPCChatTab(npcId, npcName) {
+
+	const chatId = `npc:${npcId}`;
+
+	// DON'T CREATE DUPLICATE TABS.
+	const existingTab = chatTabs.querySelector(
+		`[data-chat-id="${chatId}"]`
+	);
+
+	if (existingTab) {
+		return chatId;
+	}
+
+	// PRESERVE EXISTING MESSAGE HISTORY.
+	if (!chatHistories.has(chatId)) {
+		chatHistories.set(chatId, []);
+	}
+
+	// CREATE THE TAB CONTAINER.
+	const tabContainer = document.createElement("div");
+	tabContainer.className = "private-chat-tab npc-chat-tab";
+
+	// CREATE THE CONVERSATION BUTTON.
+	const tab = document.createElement("button");
+
+	tab.type = "button";
+	tab.className = "chat-tab";
+	tab.dataset.chatId = chatId;
+	tab.textContent = npcName;
+
+	tab.addEventListener("click", () => {
+		selectChatTab(chatId);
+	});
+
+	// CREATE THE CLOSE BUTTON.
+	const closeButton = document.createElement("button");
+
+	closeButton.type = "button";
+	closeButton.className = "chat-tab-close";
+	closeButton.textContent = "×";
+	closeButton.title = "Close conversation";
+	closeButton.setAttribute(
+		"aria-label",
+		`Close conversation with ${npcName}`
+	);
+
+	closeButton.addEventListener("click", () => {
+
+		if (activeChatId === chatId) {
+			selectChatTab("local");
+		}
+
+		tabContainer.remove();
+
+	});
+
+	// ASSEMBLE THE TAB.
+	tabContainer.appendChild(tab);
+	tabContainer.appendChild(closeButton);
+
+	chatTabs.appendChild(tabContainer);
+
+	return chatId;
+}
+
 
 // SELECT THE LOCAL CHAT TAB
 localChatTab.addEventListener("click", () => {

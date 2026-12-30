@@ -1066,7 +1066,15 @@ if (message.dx !== 0 && message.dy !== 0) {
 			playerEntity,
 			"conversation"
 		);
-
+		
+		// RECORD THE NPC'S GREETING IN THE CONVERSATION HISTORY.
+		npcInteraction.addConversationMessage(
+			interaction.id,
+			npc.id,
+			npc.name,
+			greeting.text
+		);
+		
 		// SEND THE GREETING PRIVATELY TO THE PLAYER.
 		ws.send(JSON.stringify({
 			type: "conversation_start_result",
