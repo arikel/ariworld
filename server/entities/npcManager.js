@@ -11,6 +11,10 @@ const npcDecisionMaker = require("./npcDecisionMaker");
 const pathfinding = require("../world/pathfinding");
 const npcAwareness = require("./npcAwareness");
 const npcSoundHandler = require("./npcSoundHandler");
+const npcInvestigation = require("./npcInvestigation");
+const npcInvestigationHandler = require("./npcInvestigationHandler");
+const npcInteraction = require("./npcInteraction");
+
 
 // NPC MOVEMENT MANAGER
 const NPC_MOVE_INTERVAL = 200;
@@ -106,6 +110,38 @@ function assignGoal(npcId, goal) {
     return true;
 }
 
+// EXECUTE ONE NPC INVESTIGATION DECISION.
+function executeInvestigationDecision(npc, decision) {
+
+	if (!npc || npc.type !== "npc") {
+		return false;
+	}
+
+	if (!decision || decision.decision !== "accept") {
+		return false;
+	}
+
+	// THE VILLAGE ELDER APPROACHES AN UNFAMILIAR VISITOR.
+	if (
+		npc.data?.role === "elder" &&
+		decision.reaction === "offer_help"
+	) {
+
+		return assignGoal(npc.id, {
+			type: "go_to_location",
+			target: {
+				mapId: decision.mapId,
+				x: decision.x,
+				y: decision.y
+			},
+			targetEntityId: decision.subjectId,
+			priority: 5
+		});
+	}
+
+	return false;
+}
+
 // CANCEL A GOAL FOR ONE NPC
 function cancelGoal(npcId, mapId, goalId) {
 
@@ -197,6 +233,7 @@ function delegateRequest(npc, message) {
 
     return Boolean(delegatedMessage);
 }
+
 // UPDATE ONE NPC'S CURRENT GOAL
 function updateNPCGoal(npcId, mapId, onUpdated) {
 
@@ -287,6 +324,42 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
 				return "investigating";
 			}
 		}
+		
+		// CHECK WHETHER THE INTENDED VISITOR IS STILL NEARBY.
+		if (
+			completedGoal &&
+			completedGoal.targetEntityId &&
+			npc.data?.role === "elder" &&
+			completedGoal.type === "go_to_location"
+		) {
+			const target = npcInteraction.findNearbyTarget(
+				npc,
+				completedGoal.targetEntityId,
+				1
+			);
+	
+			if (target) {
+				const interaction = npcInteraction.initiateInteraction(
+					npc,
+					target
+				);
+	
+				if (interaction) {
+					if (!brain.awareness.interactions) {
+						brain.awareness.interactions = [];
+					}
+	
+					brain.awareness.interactions.push(interaction);
+	
+					console.log(
+						`NPC ${npcId} initiated an interaction with ${target.name}.`
+					);
+	
+					return "interacting";
+				}
+			}
+		}
+		
         // Resume an interrupted goal if one exists.
         if (npcStateMachine.resumeGoal(brain)) {
 
@@ -345,6 +418,7 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
 
     return result;
 }
+
 // MOVE ONE NPC ONE STEP ALONG ITS STORED PATH
 function moveNPCAlongPath(npcId, mapId, onUpdated) {
 
@@ -1006,10 +1080,90 @@ function updateNPCInvestigation(npcId) {
 		return false;
 	}
 
+	// EXAMINE THE INVESTIGATION LOCATION.
+	const npc = worldManager.getEntity(
+		npcId,
+		investigation.mapId
+	);
+
+	const outcome = npcInvestigation.examineLocation(
+		npc,
+		investigation
+	);
+	// INTERPRET THE INVESTIGATION OUTCOME.
+	const interpretation = outcome
+		? npcInvestigationHandler.interpretInvestigation(npc, outcome)
+		: null;
+	
+	// EVALUATE THE INVESTIGATION INTERPRETATION.
+	const decisions = [];
+
+	if (interpretation) {
+
+		for (const entry of interpretation.interpretations) {
+
+			const decision = npcDecisionMaker.evaluateInvestigation(
+				npc,
+				outcome,
+				entry,
+				brain
+			);
+
+			if (decision) {
+				decisions.push(decision);
+			}
+		}
+	}
+	
+	// STORE THE INVESTIGATION OUTCOME IN PRIVATE NPC MEMORY.
+	if (outcome) {
+		if (!brain.awareness.investigationResults) {
+			brain.awareness.investigationResults = [];
+		}
+
+		brain.awareness.investigationResults.push(outcome);
+	}
+	// STORE THE INTERPRETATION IN PRIVATE NPC MEMORY.
+	if (interpretation) {
+		if (!brain.awareness.investigationInterpretations) {
+			brain.awareness.investigationInterpretations = [];
+		}
+		brain.awareness.investigationInterpretations.push(interpretation);
+	}
+	
+	// STORE INVESTIGATION DECISIONS IN PRIVATE NPC MEMORY.
+	if (decisions.length > 0) {
+
+		if (!brain.awareness.investigationDecisions) {
+			brain.awareness.investigationDecisions = [];
+		}
+
+		brain.awareness.investigationDecisions.push(...decisions);
+	}
+	
 	// Clear the completed investigation.
 	brain.investigation = null;
+	
+	// EXECUTE AN ACCEPTED INVESTIGATION DECISION.
+	for (const decision of decisions) {
 
+		if (decision.decision !== "accept") {
+			continue;
+		}
+
+		const executed = executeInvestigationDecision(npc, decision);
+
+		if (executed) {
+			console.log(
+				`NPC ${npcId} is executing investigation decision:`,
+				decision.reaction
+			);
+
+			return true;
+		}
+	}
 	console.log(`NPC ${npcId} finished investigating.`);
+	console.log("Investigation outcome:", outcome);
 
 	// Resume an interrupted goal if one exists.
 	if (npcStateMachine.resumeGoal(brain)) {
@@ -1025,7 +1179,7 @@ function updateNPCInvestigation(npcId) {
 	}
 
 	// Otherwise, return to the NPC's daily routine.
-	const npc = worldManager.getEntity(npcId, investigation.mapId);
+	//const npc = worldManager.getEntity(npcId, investigation.mapId);
 
 	if (npc && npc.data.role) {
 
@@ -1152,8 +1306,83 @@ function stop() {
     npcTimers.clear();
 }
 
+// REMOVE ONE NPC AND CLEAN UP ITS RESOURCES.
+function removeNPC(npcId, mapId) {
+
+	const npc = worldManager.getEntity(npcId, mapId);
+
+	// VALIDATE THE NPC.
+	if (!npc || npc.type !== "npc") {
+		return false;
+	}
+
+	// REMOVE THE NPC FROM THE WORLD.
+	const removed = worldManager.removeEntity(npcId, mapId);
+
+	if (!removed) {
+		return false;
+	}
+
+	// CANCEL THE NPC'S MOVEMENT TIMER.
+	const timer = npcTimers.get(npcId);
+
+	if (timer) {
+		clearTimeout(timer);
+		npcTimers.delete(npcId);
+	}
+
+	// UNSUBSCRIBE THE NPC FROM INCOMING MESSAGES.
+	const listener = npcMessageListeners.get(npcId);
+
+	if (listener) {
+		entityMessageManager.unsubscribe(npcId, listener);
+		npcMessageListeners.delete(npcId);
+	}
+
+	// CANCEL ALL ACTIVE INTERACTIONS INVOLVING THIS NPC.
+	cancelEntityInteractions(npcId);
+
+	// REMOVE THE NPC'S PRIVATE AI BRAIN.
+	npcBrains.delete(npcId);
+
+	console.log(`NPC ${npcId} was removed from the world.`);
+
+	return true;
+}
+
+
 function getBrain(npcId) {
     return npcBrains.get(npcId) || null;
+}
+
+// COMPLETE ONE NPC INTERACTION.
+function completeNPCInteraction(interactionId) {
+
+	const interaction = npcInteraction.getInteraction(interactionId);
+
+	if (!interaction || interaction.status !== "active") {
+		return false;
+	}
+
+	return npcInteraction.completeInteraction(interactionId);
+}
+
+// CANCEL ONE NPC INTERACTION.
+function cancelNPCInteraction(interactionId) {
+
+	const interaction = npcInteraction.getInteraction(interactionId);
+
+	if (!interaction || interaction.status !== "active") {
+		return false;
+	}
+
+	return npcInteraction.cancelInteraction(interactionId);
+}
+
+// CANCEL ALL INTERACTIONS INVOLVING ONE ENTITY.
+function cancelEntityInteractions(entityId) {
+
+	return npcInteraction.cancelEntityInteractions(entityId);
 }
 
 module.exports = {
@@ -1171,5 +1400,10 @@ module.exports = {
     scheduleNPC,
     handleNPCSound,
     initializeNPCBrain,
-    updateNPCInvestigation
+    updateNPCInvestigation,
+    executeInvestigationDecision,
+    completeNPCInteraction,
+	cancelNPCInteraction,
+	cancelEntityInteractions,
+	removeNPC
 };

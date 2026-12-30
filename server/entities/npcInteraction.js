@@ -1,0 +1,187 @@
+
+
+// STORE ACTIVE INTERACTIONS.
+const activeInteractions = new Map();
+
+
+// FIND A VALID INTERACTION TARGET NEAR AN NPC.
+function findNearbyTarget(npc, targetId, radius = 1) {
+
+	if (!npc || npc.type !== "npc") {
+		return null;
+	}
+
+	if (typeof targetId !== "string" || !targetId.trim()) {
+		return null;
+	}
+
+	if (!Number.isInteger(radius) || radius < 0) {
+		return null;
+	}
+
+	const worldManager = require("../worldManager");
+
+	const entities = worldManager.getMapEntities(npc.mapId);
+
+	if (!entities) {
+		return null;
+	}
+
+	return entities.find(entity => {
+
+		if (entity.id !== targetId) {
+			return false;
+		}
+
+		const distance =
+			Math.abs(npc.x - entity.x) +
+			Math.abs(npc.y - entity.y);
+
+		return distance <= radius;
+
+	}) || null;
+}
+
+// INITIATE AN INTERACTION BETWEEN AN NPC AND AN ENTITY.
+function initiateInteraction(npc, target) {
+
+	if (!npc || npc.type !== "npc") {
+		return null;
+	}
+
+	if (!target || target.id === npc.id) {
+		return null;
+	}
+
+	if (npc.mapId !== target.mapId) {
+		return null;
+	}
+
+	// PREVENT DUPLICATE ACTIVE INTERACTIONS.
+	for (const interaction of activeInteractions.values()) {
+		if (
+			interaction.npcId === npc.id &&
+			interaction.targetId === target.id &&
+			interaction.status === "active"
+		) {
+			return null;
+		}
+	}
+
+	const interaction = {
+		id: `interaction:${Date.now()}:${activeInteractions.size}`,
+		npcId: npc.id,
+		npcName: npc.name,
+		targetId: target.id,
+		targetName: target.name,
+		mapId: npc.mapId,
+		x: npc.x,
+		y: npc.y,
+		startedAt: Date.now(),
+		endedAt: null,
+		status: "active"
+	};
+
+	activeInteractions.set(interaction.id, interaction);
+
+	return interaction;
+}
+
+// COMPLETE AN ACTIVE INTERACTION.
+function completeInteraction(interactionId) {
+
+	if (typeof interactionId !== "string") {
+		return false;
+	}
+
+	const interaction = activeInteractions.get(interactionId);
+
+	if (!interaction || interaction.status !== "active") {
+		return false;
+	}
+
+	interaction.status = "completed";
+	interaction.endedAt = Date.now();
+
+	return true;
+}
+
+// CANCEL AN ACTIVE INTERACTION.
+function cancelInteraction(interactionId) {
+
+	if (typeof interactionId !== "string") {
+		return false;
+	}
+
+	const interaction = activeInteractions.get(interactionId);
+
+	if (!interaction || interaction.status !== "active") {
+		return false;
+	}
+
+	interaction.status = "cancelled";
+	interaction.endedAt = Date.now();
+
+	return true;
+}
+
+// GET ONE INTERACTION.
+function getInteraction(interactionId) {
+
+	if (typeof interactionId !== "string") {
+		return null;
+	}
+
+	return activeInteractions.get(interactionId) || null;
+}
+
+// GET ALL INTERACTIONS INVOLVING AN ENTITY.
+function getEntityInteractions(entityId) {
+
+	if (typeof entityId !== "string" || !entityId.trim()) {
+		return [];
+	}
+
+	return Array.from(activeInteractions.values()).filter(interaction => {
+		return (
+			interaction.npcId === entityId ||
+			interaction.targetId === entityId
+		);
+	});
+}
+
+
+// CANCEL ALL ACTIVE INTERACTIONS INVOLVING AN ENTITY.
+function cancelEntityInteractions(entityId) {
+
+	if (typeof entityId !== "string" || !entityId.trim()) {
+		return 0;
+	}
+
+	let cancelledCount = 0;
+
+	for (const interaction of activeInteractions.values()) {
+
+		if (
+			interaction.status === "active" &&
+			(interaction.npcId === entityId || interaction.targetId === entityId)
+		) {
+			if (cancelInteraction(interaction.id)) {
+				cancelledCount++;
+			}
+		}
+	}
+
+	return cancelledCount;
+}
+
+
+module.exports = {
+	initiateInteraction,
+	findNearbyTarget,
+	completeInteraction,
+	cancelInteraction,
+	getInteraction,
+	getEntityInteractions,
+	cancelEntityInteractions
+};

@@ -1160,6 +1160,9 @@ ws.on("close", () => {
 		// Remove the runtime entity.
 		const entityId = `player:${ws.character.id}`;
 		const mapId = ws.character.map_id;
+		
+		// Cancel any active NPC interactions involving this player.
+		npcManager.cancelEntityInteractions(entityId);
 
 		// ANNOUNCE ENTITY REMOVAL
 		announceEntityRemoved(entityId, mapId);

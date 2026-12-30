@@ -293,6 +293,85 @@ function evaluateSound(npc, sound, interpretation, brain) {
 	};
 }
 
+// EVALUATE ONE NPC'S INTERPRETATION OF AN INVESTIGATION.
+function evaluateInvestigation(npc, outcome, interpretation, brain) {
+
+	if (!npc || npc.type !== "npc") {
+		return null;
+	}
+
+	if (!outcome || !interpretation) {
+		return null;
+	}
+
+	const role = npc.data?.role;
+
+	let decision = null;
+	let reason = "";
+
+	// CHECK WHETHER THE NPC IS ALREADY BUSY.
+	if (brain?.goal) {
+
+		decision = "postpone";
+		reason = "I am already occupied with another task.";
+
+	}
+
+	// EVALUATE THE DISCOVERY ACCORDING TO THE NPC'S ROLE.
+	if (!decision) {
+
+		switch (interpretation.reaction) {
+
+			case "offer_help":
+
+				if (role === "elder") {
+					decision = "accept";
+					reason = "I should approach this visitor and offer help.";
+				}
+
+				break;
+
+			case "inspect_visitor":
+
+				if (role === "guard") {
+					decision = "accept";
+					reason = "I should inspect this unfamiliar visitor.";
+				}
+
+				break;
+
+			case "remain_cautious":
+
+				if (role === "villager") {
+					decision = "accept";
+					reason = "I should remain cautious around this visitor.";
+				}
+
+				break;
+		}
+	}
+
+	if (!decision || !validDecisions.includes(decision)) {
+		return null;
+	}
+
+	return {
+		npcId: npc.id,
+		npcName: npc.name,
+
+		subjectId: interpretation.subjectId,
+		subjectName: interpretation.subjectName,
+
+		mapId: outcome.mapId,
+		x: outcome.x,
+		y: outcome.y,
+
+		reaction: interpretation.reaction,
+
+		decision,
+		reason
+	};
+}
 
 // ADD A POSTPONED DECISION TO AN NPC'S QUEUE.
 function addPendingDecision(npc, message, interpretation, decision) {
@@ -441,6 +520,7 @@ module.exports = {
 	evaluateMessage,
 	evaluateEvent,
 	evaluateSound,
+	evaluateInvestigation,
 	addPendingDecision,
 	getPendingDecisions,
 	removePendingDecision,
