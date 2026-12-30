@@ -237,10 +237,56 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
         return brain.goal ? "resumed" : "unreachable";
     }
     
-    const result = npcGoalExecutor.updateNPCGoal(npc, brain);
+    // PRESERVE THE ACTIVE GOAL BEFORE THE EXECUTOR COMPLETES IT.
+	const completedGoal = brain.goal;
+
+	const result = npcGoalExecutor.updateNPCGoal(npc, brain);
 
     if (result === "arrived") {
+		// BEGIN INVESTIGATING A SOUND'S LAST KNOWN LOCATION.
+		if (completedGoal && completedGoal.sourceSoundId) {
 
+			// Start the investigation activity.
+			const started = npcStateMachine.transition(
+				brain,
+				"start_working"
+			);
+
+			if (started) {
+
+				brain.investigation = {
+					soundId: completedGoal.sourceSoundId,
+					mapId: completedGoal.target.mapId,
+					x: completedGoal.target.x,
+					y: completedGoal.target.y,
+					startedAt: Date.now(),
+					duration: 5000
+				};
+
+				// Stop the NPC's movement.
+				const stopped = worldManager.updateEntity(
+					npcId,
+					mapId,
+					{
+						movement: {
+							moving: false
+						}
+					}
+				);
+
+				if (stopped && onUpdated) {
+					const updatedNPC = worldManager.getEntity(npcId, mapId);
+
+					if (updatedNPC) {
+						onUpdated(updatedNPC);
+					}
+				}
+
+				console.log(`NPC ${npcId} started investigating a sound.`);
+
+				return "investigating";
+			}
+		}
         // Resume an interrupted goal if one exists.
         if (npcStateMachine.resumeGoal(brain)) {
 
@@ -494,7 +540,12 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 		
 		// UPDATE THIS NPC'S AWARENESS OF NEARBY ENTITIES.
 		npcAwareness.updateAwareness(npcId, mapId);
-        
+		
+        // UPDATE ANY ACTIVE SOUND INVESTIGATION.
+		if (updateNPCInvestigation(npcId)) {
+			scheduleNPC(npcId, mapId, onUpdated, NPC_MOVE_INTERVAL);
+			return;
+		}
         // Evaluate this NPC's current goal.
 		const goalResult = updateNPCGoal(npcId, mapId, onUpdated);
 
@@ -939,6 +990,61 @@ function sendEvent(npcId, event) {
     return npcStateMachine.transition(brain, event);
 }
 
+// UPDATE ONE NPC'S INVESTIGATION
+function updateNPCInvestigation(npcId) {
+
+	const brain = npcBrains.get(npcId);
+
+	if (!brain || !brain.investigation) {
+		return false;
+	}
+
+	const investigation = brain.investigation;
+
+	// Wait until the investigation duration has elapsed.
+	if (Date.now() - investigation.startedAt < investigation.duration) {
+		return false;
+	}
+
+	// Clear the completed investigation.
+	brain.investigation = null;
+
+	console.log(`NPC ${npcId} finished investigating.`);
+
+	// Resume an interrupted goal if one exists.
+	if (npcStateMachine.resumeGoal(brain)) {
+		// Resume travelling toward the interrupted goal.
+		npcStateMachine.transition(brain, "start_travelling");
+
+		console.log(
+			`NPC ${npcId} resumed goal:`,
+			brain.goal.type
+		);
+
+		return true;
+	}
+
+	// Otherwise, return to the NPC's daily routine.
+	const npc = worldManager.getEntity(npcId, investigation.mapId);
+
+	if (npc && npc.data.role) {
+
+		const currentTime = worldClock.getTime();
+
+		applyScheduledState(
+			npcId,
+			npc.data.role,
+			currentTime.hour
+		);
+
+	} else {
+
+		npcStateMachine.transition(brain, "finish_working");
+	}
+
+	return true;
+}
+
 // APPLY A SCHEDULED STATE TO ONE NPC
 function applyScheduledState(npcId, role, hour) {
 
@@ -947,7 +1053,12 @@ function applyScheduledState(npcId, role, hour) {
     if (!brain) {
         return false;
     }
-
+    
+	// Do not interrupt an active sound investigation.
+	if (brain.investigation) {
+		return false;
+	}
+	
     const scheduledState = npcRoutines.getScheduledState(
         role,
         hour
@@ -983,6 +1094,8 @@ function applyScheduledState(npcId, role, hour) {
 
     return npcStateMachine.transition(brain, event);
 }
+
+
 // UPDATE NPC ROUTINES WHEN THE WORLD HOUR CHANGES
 function updateRoutines(time) {
 
@@ -1057,5 +1170,6 @@ module.exports = {
     moveNPCAlongPath,
     scheduleNPC,
     handleNPCSound,
-    initializeNPCBrain
+    initializeNPCBrain,
+    updateNPCInvestigation
 };
