@@ -86,4 +86,30 @@ if (
 
 console.log("TEST PASSED: NPC sighting memories are independent.");
 
+// MARK THE ELDER'S SIGHTING AS INVESTIGATED.
+const investigatedMemory = npcSightingMemory.markSightingInvestigated(
+	elder,
+	"player:unknown"
+);
+
+if (
+	!investigatedMemory ||
+	!investigatedMemory.investigated ||
+	typeof investigatedMemory.investigatedAt !== "number"
+) {
+	throw new Error("Elder's sighting was not marked as investigated.");
+}
+
+console.log("TEST PASSED: Sighting investigation status recorded.");
+
+// VERIFY THE GUARD'S MEMORY REMAINS UNCHANGED.
+if (
+	npcManager.getBrain(guard.id)
+		.awareness.reportedSightings.get("player:unknown").investigated
+) {
+	throw new Error("Elder's investigation status affected the Guard's memory.");
+}
+
+console.log("TEST PASSED: Investigation status remains NPC-specific.");
+
 console.log("\nALL SIGHTING MEMORY TESTS PASSED.");

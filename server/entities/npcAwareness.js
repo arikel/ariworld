@@ -1,4 +1,6 @@
 
+
+const npcEncounterMemory = require("./npcEncounterMemory");
 const worldManager = require("../worldManager");
 
 // CALCULATE DISTANCE BETWEEN TWO ENTITIES
@@ -40,20 +42,43 @@ function detectNearbyEntities(npcId, mapId) {
 function updateAwareness(npcId, mapId) {
 
 	const brain = require("./npcManager").getBrain(npcId);
+	const npc = worldManager.getEntity(npcId, mapId);
+
+	if (!npc || npc.type !== "npc") {
+		return false;
+	}
 
 	if (!brain || !brain.awareness) {
 		return false;
 	}
 
-	// MARK PREVIOUSLY KNOWN ENTITIES AS NOT CURRENTLY VISIBLE.
-	for (const memory of brain.awareness.knownEntities.values()) {
-		memory.visible = false;
+	// REMEMBER WHICH ENTITIES WERE VISIBLE BEFORE THIS UPDATE.
+	const previouslyVisibleIds = new Set();
+
+	for (const [entityId, memory] of brain.awareness.knownEntities) {
+		if (memory.visible) {
+			previouslyVisibleIds.add(entityId);
+		}
 	}
 
 	// DETECT ENTITIES CURRENTLY WITHIN SIGHT.
 	const visibleEntities = detectNearbyEntities(npcId, mapId);
 
+	// IDENTIFY ENTITIES CURRENTLY VISIBLE.
+	const visibleIds = new Set(
+		visibleEntities.map(entity => entity.id)
+	);
+
+	// UPDATE VISIBILITY OF PREVIOUSLY KNOWN ENTITIES.
+	for (const [entityId, memory] of brain.awareness.knownEntities) {
+		memory.visible = visibleIds.has(entityId);
+	}
+
+	// UPDATE AWARENESS AND RECORD NEW ENCOUNTERS.
 	for (const entity of visibleEntities) {
+
+		const isNewEncounter =
+			!previouslyVisibleIds.has(entity.id);
 
 		brain.awareness.knownEntities.set(entity.id, {
 			id: entity.id,
@@ -65,11 +90,14 @@ function updateAwareness(npcId, mapId) {
 			lastSeenAt: Date.now(),
 			visible: true
 		});
+
+		if (isNewEncounter) {
+			npcEncounterMemory.recordEncounter(npc, entity);
+		}
 	}
 
 	return true;
 }
-
 module.exports = {
 	getDistance,
 	detectNearbyEntities,

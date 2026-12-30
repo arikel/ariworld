@@ -68,7 +68,6 @@ function createBrain(initialState = "idle") {
 		suspendedGoals: [],
 
 		// Server-side awareness and perception memory.
-		// SERVER-SIDE AWARENESS AND PERCEPTION MEMORY.
 		awareness: {
 			// Entities detected through sight.
 			knownEntities: new Map(),
@@ -77,7 +76,10 @@ function createBrain(initialState = "idle") {
 			heardSounds: new Map(),
 			
 			// Sightings reported by other entities.
-			reportedSightings: new Map()
+			reportedSightings: new Map(),
+			
+			// Entities already encountered.
+			encounterHistory: new Map()
 		}
 	};
 }

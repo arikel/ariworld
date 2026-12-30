@@ -16,6 +16,7 @@ const npcInvestigationHandler = require("./npcInvestigationHandler");
 const npcInteraction = require("./npcInteraction");
 const npcCommunication = require("./npcCommunication");
 const npcSightingMemory = require("./npcSightingMemory");
+const npcEncounterMemory = require("./npcEncounterMemory");
 
 // NPC MOVEMENT MANAGER
 const NPC_MOVE_INTERVAL = 200;
@@ -349,6 +350,51 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
 				}
 
 				console.log(`NPC ${npcId} started investigating a sound.`);
+
+				return "investigating";
+			}
+		}
+		
+		// BEGIN INVESTIGATING A REPORTED SIGHTING.
+		if (
+			completedGoal &&
+			completedGoal.target?.sightingId
+		) {
+			const started = npcStateMachine.transition(
+				brain,
+				"start_working"
+			);
+
+			if (started) {
+
+				brain.investigation = {
+					sightingId: completedGoal.target.sightingId,
+					mapId: completedGoal.target.mapId,
+					x: completedGoal.target.x,
+					y: completedGoal.target.y,
+					startedAt: Date.now(),
+					duration: 5000
+				};
+
+				const stopped = worldManager.updateEntity(
+					npcId,
+					mapId,
+					{
+						movement: {
+							moving: false
+						}
+					}
+				);
+
+				if (stopped && onUpdated) {
+					const updatedNPC = worldManager.getEntity(npcId, mapId);
+
+					if (updatedNPC) {
+						onUpdated(updatedNPC);
+					}
+				}
+
+				console.log(`NPC ${npcId} started investigating a reported sighting.`);
 
 				return "investigating";
 			}
@@ -749,6 +795,7 @@ function handleNPCMessage(npcId, mapId, message) {
         );
 
     }
+    
     // EXECUTE ACCEPTED REQUESTS.
     if (decision.decision === "accept") {
 
@@ -779,6 +826,15 @@ function handleNPCMessage(npcId, mapId, message) {
 					y: sighting.y
 				};
 			}
+		}
+		
+		// PRESERVE THE REPORTED SIGHTING'S ID FOR THE INVESTIGATION.
+		if (
+			interpretation.reaction === "assess_sighting" &&
+			message.data
+		) {
+			destination.sightingId =
+				message.data.entityId ?? message.data.entityName;
 		}
 		
         if (destination) {
@@ -1160,6 +1216,22 @@ function updateNPCInvestigation(npcId) {
 		npc,
 		investigation
 	);
+	
+	// MARK A REPORTED SIGHTING AS INVESTIGATED.
+	if (investigation.sightingId) {
+
+		const memory = npcSightingMemory.markSightingInvestigated(
+			npc,
+			investigation.sightingId
+		);
+
+		if (memory) {
+			console.log(
+				`NPC ${npcId} marked sighting ${investigation.sightingId} as investigated.`
+			);
+		}
+	}
+	
 	// INTERPRET THE INVESTIGATION OUTCOME.
 	const interpretation = outcome
 		? npcInvestigationHandler.interpretInvestigation(npc, outcome)
@@ -1347,6 +1419,8 @@ function updateRoutines(time) {
         }
     }
 }
+
+
 // STOP ALL NPC TIMERS
 function stop() {
     // Unsubscribe every NPC from incoming messages.

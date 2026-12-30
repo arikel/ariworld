@@ -5,6 +5,7 @@ const worldManager = require("./worldManager");
 const entityFactory = require("./entities/entityFactory");
 const npcManager = require("./entities/npcManager");
 const worldClock = require("./world/worldClock");
+const npcInteraction = require("./entities/npcInteraction");
 
 // Initialize the game world before accepting connections.
 worldManager.initialize();
@@ -588,328 +589,412 @@ if (message.dx !== 0 && message.dy !== 0) {
         }
     }
 
-			} else {
+	} else {
 
-				// Normal horizontal or vertical movement.
-				if (!isWalkable(nextX, nextY)) {
+		// Normal horizontal or vertical movement.
+		if (!isWalkable(nextX, nextY)) {
 
-					ws.send(JSON.stringify({
-						type: "player_move_result",
-						success: false,
-						message: "That tile is blocked."
-					}));
+			ws.send(JSON.stringify({
+				type: "player_move_result",
+				success: false,
+				message: "That tile is blocked."
+			}));
 
+			return;
+		}
+	}
+		// Check the destination tile.
+		const tileId = map.tiles[nextY][nextX];
+		const tileType = map.tileTypes[String(tileId)];
+
+		if (!tileType || !tileType.walkable) {
+			ws.send(JSON.stringify({
+				type: "player_move_result",
+				success: false,
+				message: "That tile is blocked."
+			}));
+			return;
+		}
+		
+		// Check whether the destination tile is a map transition.
+		const transition = (map.transitions || []).find(
+			item => item.x === nextX && item.y === nextY
+		);
+
+		if (transition) {
+
+			let destinationMap;
+
+			try {
+				destinationMap = worldManager.getMap(
+				transition.targetMap
+			);
+
+			if (!destinationMap) {
+				throw new Error("Destination map is not loaded in the world.");
+			}
+			
+			} catch (error) {
+				console.error("Transition map loading failed:", error);
+
+				ws.send(JSON.stringify({
+					type: "player_move_result",
+					success: false,
+					message: "Could not load the destination map."
+				}));
+
+				return;
+			}
+
+			const targetX = transition.targetX;
+			const targetY = transition.targetY;
+
+			// Validate the arrival position.
+			if (
+				targetX >= destinationMap.width ||
+				targetY >= destinationMap.height
+			) {
+				ws.send(JSON.stringify({
+					type: "player_move_result",
+					success: false,
+					message: "Invalid destination position."
+				}));
+
+				return;
+			}
+
+			const destinationTileId =
+				destinationMap.tiles[targetY][targetX];
+
+			const destinationTile =
+				destinationMap.tileTypes[String(destinationTileId)];
+
+			if (!destinationTile || !destinationTile.walkable) {
+				ws.send(JSON.stringify({
+					type: "player_move_result",
+					success: false,
+					message: "The destination tile is blocked."
+				}));
+
+				return;
+			}
+
+			// Save the new map and arrival position.
+			const updated = accountManager.updateCharacterPosition(
+				ws.accountId,
+				ws.characterId,
+				targetX,
+				targetY,
+				transition.targetMap
+			);
+
+			if (!updated) {
+				ws.send(JSON.stringify({
+					type: "player_move_result",
+					success: false,
+					message: "Could not save the map transition."
+				}));
+
+				return;
+			}
+
+			ws.lastMoveTime = now;
+
+			// Move this player between map populations.
+			worldManager.removePlayer(character.map_id, ws);
+			worldManager.addPlayer(transition.targetMap, ws);
+			// Announce the entity leaving the old map.
+			announceEntityRemoved(
+				`player:${character.id}`,
+				character.map_id
+			);
+			
+			// CANCEL ACTIVE INTERACTIONS BEFORE LEAVING THE MAP.
+			npcInteraction.cancelEntityInteractions(
+				`player:${character.id}`
+			);
+			
+			// Move the player's runtime entity between maps.
+			worldManager.removeEntity(
+				`player:${character.id}`,
+				character.map_id
+			);
+
+			const updatedPlayerEntity = entityFactory.createPlayerEntity(
+				{
+					...character,
+					map_id: transition.targetMap,
+					x: targetX,
+					y: targetY
+				},
+				ws
+			);
+
+			worldManager.addEntity(updatedPlayerEntity);
+
+			// Announce the entity arriving on the new map.
+			announceEntityAdded(updatedPlayerEntity);
+			
+			// Update this connection's character.
+			ws.character = {
+				...character,
+				map_id: transition.targetMap,
+				x: targetX,
+				y: targetY
+			};
+
+			// Find players already on the destination map.
+			const otherCharacters = [];
+
+			wss.clients.forEach((client) => {
+
+				if (
+					client !== ws &&
+					client.readyState === WebSocket.OPEN &&
+					client.character &&
+					client.character.map_id === transition.targetMap
+				) {
+					otherCharacters.push({
+						id: client.character.id,
+						name: client.character.name,
+						x: client.character.x,
+						y: client.character.y
+					});
+				}
+
+			});
+
+
+			// Send the destination map to the moving player.
+			ws.send(JSON.stringify({
+				type: "player_move_result",
+				success: true,
+				characterId: character.id,
+				mapTransition: true,
+				map: destinationMap,
+				character: ws.character,
+				x: targetX,
+				y: targetY,
+				otherCharacters: otherCharacters,
+				mapEntities: worldManager.getClientMapEntities(transition.targetMap)
+			}));
+
+			console.log(
+				`${character.name} moved from ${character.map_id} to ${transition.targetMap}`
+			);
+
+			return;
+		}
+
+		
+		// Save the approved position.
+		const updated = accountManager.updateCharacterPosition(
+			ws.accountId,
+			ws.characterId,
+			nextX,
+			nextY
+		);
+
+		if (!updated) {
+			ws.send(JSON.stringify({
+				type: "player_move_result",
+				success: false,
+				message: "Could not save character position."
+			}));
+			return;
+		}
+		
+		// Record the successful movement time.
+		ws.lastMoveTime = now;
+		
+		// Update the character stored on this connection.
+		ws.character = {
+			...character,
+			x: nextX,
+			y: nextY
+		};
+		// Update the player's runtime entity.
+		const playerEntity = worldManager.getEntity(
+			`player:${character.id}`,
+			character.map_id
+		);
+		
+	if (playerEntity) {
+
+		
+
+		// Update position and movement state together.
+		const entityUpdated = worldManager.updateEntity(
+			playerEntity.id,
+			playerEntity.mapId,
+			{
+				x: nextX,
+				y: nextY,
+				movement: {
+					moving: true,
+					direction: direction
+				}
+			}
+		);
+		
+		// CHECK WHETHER THE PLAYER HAS MOVED AWAY FROM ACTIVE NPC INTERACTIONS.
+		if (entityUpdated) {
+			const interactions = npcInteraction.getEntityInteractions(
+				playerEntity.id
+			);
+
+			for (const interaction of interactions) {
+				if (interaction.status === "active") {
+					npcInteraction.validateInteraction(interaction.id);
+				}
+			}
+		}
+
+		if (entityUpdated) {
+			announceEntityUpdated(playerEntity);
+
+			// Restart the movement-stop timer.
+			clearTimeout(ws.movementStopTimer);
+
+			const entityId = playerEntity.id;
+			const mapId = playerEntity.mapId;
+
+			ws.movementStopTimer = setTimeout(() => {
+
+				ws.movementStopTimer = null;
+
+				// Ignore the timer if the player changed map or character.
+				if (
+					!ws.character ||
+					`player:${ws.character.id}` !== entityId ||
+					ws.character.map_id !== mapId
+				) {
 					return;
 				}
-			}
-                // Check the destination tile.
-                const tileId = map.tiles[nextY][nextX];
-                const tileType = map.tileTypes[String(tileId)];
 
-                if (!tileType || !tileType.walkable) {
-                    ws.send(JSON.stringify({
-                        type: "player_move_result",
-                        success: false,
-                        message: "That tile is blocked."
-                    }));
-                    return;
-                }
-				
-                // Check whether the destination tile is a map transition.
-                const transition = (map.transitions || []).find(
-                    item => item.x === nextX && item.y === nextY
-                );
-
-                if (transition) {
-
-                    let destinationMap;
-
-                    try {
-                        destinationMap = worldManager.getMap(
-						transition.targetMap
-					);
-
-					if (!destinationMap) {
-						throw new Error("Destination map is not loaded in the world.");
-					}
-					
-                    } catch (error) {
-                        console.error("Transition map loading failed:", error);
-
-                        ws.send(JSON.stringify({
-                            type: "player_move_result",
-                            success: false,
-                            message: "Could not load the destination map."
-                        }));
-
-                        return;
-                    }
-
-                    const targetX = transition.targetX;
-                    const targetY = transition.targetY;
-
-                    // Validate the arrival position.
-                    if (
-                        targetX >= destinationMap.width ||
-                        targetY >= destinationMap.height
-                    ) {
-                        ws.send(JSON.stringify({
-                            type: "player_move_result",
-                            success: false,
-                            message: "Invalid destination position."
-                        }));
-
-                        return;
-                    }
-
-                    const destinationTileId =
-                        destinationMap.tiles[targetY][targetX];
-
-                    const destinationTile =
-                        destinationMap.tileTypes[String(destinationTileId)];
-
-                    if (!destinationTile || !destinationTile.walkable) {
-                        ws.send(JSON.stringify({
-                            type: "player_move_result",
-                            success: false,
-                            message: "The destination tile is blocked."
-                        }));
-
-                        return;
-                    }
-
-                    // Save the new map and arrival position.
-                    const updated = accountManager.updateCharacterPosition(
-                        ws.accountId,
-                        ws.characterId,
-                        targetX,
-                        targetY,
-                        transition.targetMap
-                    );
-
-                    if (!updated) {
-                        ws.send(JSON.stringify({
-                            type: "player_move_result",
-                            success: false,
-                            message: "Could not save the map transition."
-                        }));
-
-                        return;
-                    }
-
-                    ws.lastMoveTime = now;
-
-					// Move this player between map populations.
-					worldManager.removePlayer(character.map_id, ws);
-					worldManager.addPlayer(transition.targetMap, ws);
-					// Announce the entity leaving the old map.
-					announceEntityRemoved(
-						`player:${character.id}`,
-						character.map_id
-					);
-					
-					// CANCEL ACTIVE INTERACTIONS BEFORE LEAVING THE MAP.
-					npcInteraction.cancelEntityInteractions(
-						`player:${character.id}`
-					);
-					
-					// Move the player's runtime entity between maps.
-					worldManager.removeEntity(
-						`player:${character.id}`,
-						character.map_id
-					);
-
-					const updatedPlayerEntity = entityFactory.createPlayerEntity(
-						{
-							...character,
-							map_id: transition.targetMap,
-							x: targetX,
-							y: targetY
-						},
-						ws
-					);
-
-					worldManager.addEntity(updatedPlayerEntity);
-
-					// Announce the entity arriving on the new map.
-					announceEntityAdded(updatedPlayerEntity);
-					
-                    // Update this connection's character.
-                    ws.character = {
-                        ...character,
-                        map_id: transition.targetMap,
-                        x: targetX,
-                        y: targetY
-                    };
-
-                    // Find players already on the destination map.
-                    const otherCharacters = [];
-
-                    wss.clients.forEach((client) => {
-
-                        if (
-                            client !== ws &&
-                            client.readyState === WebSocket.OPEN &&
-                            client.character &&
-                            client.character.map_id === transition.targetMap
-                        ) {
-                            otherCharacters.push({
-                                id: client.character.id,
-                                name: client.character.name,
-                                x: client.character.x,
-                                y: client.character.y
-                            });
-                        }
-
-                    });
-
-
-                    // Send the destination map to the moving player.
-                    ws.send(JSON.stringify({
-                        type: "player_move_result",
-                        success: true,
-                        characterId: character.id,
-                        mapTransition: true,
-                        map: destinationMap,
-                        character: ws.character,
-                        x: targetX,
-                        y: targetY,
-                        otherCharacters: otherCharacters,
-                        mapEntities: worldManager.getClientMapEntities(transition.targetMap)
-                    }));
-
-                    console.log(
-                        `${character.name} moved from ${character.map_id} to ${transition.targetMap}`
-                    );
-
-                    return;
-                }
-
-				
-                // Save the approved position.
-                const updated = accountManager.updateCharacterPosition(
-                    ws.accountId,
-                    ws.characterId,
-                    nextX,
-                    nextY
-                );
-
-                if (!updated) {
-                    ws.send(JSON.stringify({
-                        type: "player_move_result",
-                        success: false,
-                        message: "Could not save character position."
-                    }));
-                    return;
-                }
-				
-				// Record the successful movement time.
-				ws.lastMoveTime = now;
-				
-                // Update the character stored on this connection.
-                ws.character = {
-                    ...character,
-                    x: nextX,
-                    y: nextY
-                };
-				// Update the player's runtime entity.
-				const playerEntity = worldManager.getEntity(
-					`player:${character.id}`,
-					character.map_id
-				);
-				
-			if (playerEntity) {
-
-				
-
-				// Update position and movement state together.
-				const entityUpdated = worldManager.updateEntity(
-					playerEntity.id,
-					playerEntity.mapId,
+				// Stop moving, but preserve the facing direction.
+				const stopped = worldManager.updateEntity(
+					entityId,
+					mapId,
 					{
-						x: nextX,
-						y: nextY,
 						movement: {
-							moving: true,
-							direction: direction
+							moving: false
 						}
 					}
 				);
-				
-				// CHECK WHETHER THE PLAYER HAS MOVED AWAY FROM ACTIVE NPC INTERACTIONS.
-				if (entityUpdated) {
-					const interactions = npcInteraction.getEntityInteractions(
-						playerEntity.id
-					);
 
-					for (const interaction of interactions) {
-						if (interaction.status === "active") {
-							npcInteraction.validateInteraction(interaction.id);
-						}
+				if (stopped) {
+					const entity = worldManager.getEntity(entityId, mapId);
+
+					if (entity) {
+						announceEntityUpdated(entity);
 					}
 				}
 
-				if (entityUpdated) {
-					announceEntityUpdated(playerEntity);
+			}, 250);
+		}
+	}
 
-					// Restart the movement-stop timer.
-					clearTimeout(ws.movementStopTimer);
+			
+		
 
-					const entityId = playerEntity.id;
-					const mapId = playerEntity.mapId;
+		// Confirm the approved position to the player who moved.
+		ws.send(JSON.stringify({
+			type: "player_move_result",
+			success: true,
+			characterId: character.id,
+			x: nextX,
+			y: nextY,
+			direction: direction
+		}));
 
-					ws.movementStopTimer = setTimeout(() => {
+	   
 
-						ws.movementStopTimer = null;
+	}
 
-						// Ignore the timer if the player changed map or character.
-						if (
-							!ws.character ||
-							`player:${ws.character.id}` !== entityId ||
-							ws.character.map_id !== mapId
-						) {
-							return;
-						}
+	// PLAYER: START A CONVERSATION WITH AN NPC
+	else if (message.type === "conversation_start") {
 
-						// Stop moving, but preserve the facing direction.
-						const stopped = worldManager.updateEntity(
-							entityId,
-							mapId,
-							{
-								movement: {
-									moving: false
-								}
-							}
-						);
+		// REQUIRE AN AUTHENTICATED PLAYER.
+		if (!ws.accountId || !ws.characterId || !ws.character) {
+			ws.send(JSON.stringify({
+				type: "conversation_start_result",
+				success: false,
+				message: "You must select a character first."
+			}));
+			return;
+		}
 
-						if (stopped) {
-							const entity = worldManager.getEntity(entityId, mapId);
+		// FIND THE PLAYER'S RUNTIME ENTITY.
+		const playerEntity = worldManager.getEntity(
+			`player:${ws.characterId}`,
+			ws.character.map_id
+		);
 
-							if (entity) {
-								announceEntityUpdated(entity);
-							}
-						}
+		if (!playerEntity) {
+			ws.send(JSON.stringify({
+				type: "conversation_start_result",
+				success: false,
+				message: "Your character is not present in the world."
+			}));
+			return;
+		}
 
-					}, 250);
-				}
-			}
+		// FIND THE REQUESTED NPC ON THE SAME MAP.
+		const npc = worldManager.getEntity(
+			message.npcId,
+			ws.character.map_id
+		);
 
-					
-				
+		if (!npc || npc.type !== "npc") {
+			ws.send(JSON.stringify({
+				type: "conversation_start_result",
+				success: false,
+				message: "That NPC could not be found."
+			}));
+			return;
+		}
 
-                // Confirm the approved position to the player who moved.
-                ws.send(JSON.stringify({
-                    type: "player_move_result",
-                    success: true,
-                    characterId: character.id,
-                    x: nextX,
-                    y: nextY,
-                    direction: direction
-                }));
+		// REQUIRE THE PLAYER TO BE WITHIN INTERACTION RANGE.
+		const distance =
+			Math.abs(playerEntity.x - npc.x) +
+			Math.abs(playerEntity.y - npc.y);
 
-               
+		if (distance > 1) {
+			ws.send(JSON.stringify({
+				type: "conversation_start_result",
+				success: false,
+				message: "You are too far away to talk."
+			}));
+			return;
+		}
 
-            }
+		// CREATE THE INTERACTION.
+		const interaction = npcInteraction.initiateInteraction(
+			npc,
+			playerEntity
+		);
+
+		if (!interaction) {
+			ws.send(JSON.stringify({
+				type: "conversation_start_result",
+				success: false,
+				message: "A conversation with this NPC is already active."
+			}));
+			return;
+		}
+
+		// CONFIRM THE CONVERSATION PRIVATELY.
+		ws.send(JSON.stringify({
+			type: "conversation_start_result",
+			success: true,
+			interactionId: interaction.id,
+			npcId: npc.id,
+			npcName: npc.name,
+			message: `You are now talking to ${npc.name}.`
+		}));
+	}
+
 
 // ADMIN: DASHBOARD AND ACCOUNT MANAGEMENT
 else if (

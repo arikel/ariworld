@@ -51,6 +51,37 @@ function rememberSighting(npc, message) {
 	return memory;
 }
 
+// MARK A REPORTED SIGHTING AS INVESTIGATED.
+function markSightingInvestigated(npc, sightingId) {
+
+	if (!npc || npc.type !== "npc") {
+		return false;
+	}
+
+	if (typeof sightingId !== "string" || !sightingId.trim()) {
+		return false;
+	}
+
+	const brain = require("./npcManager").getBrain(npc.id);
+
+	if (!brain?.awareness?.reportedSightings) {
+		return false;
+	}
+
+	const memory = brain.awareness.reportedSightings.get(sightingId);
+
+	if (!memory) {
+		return false;
+	}
+
+	memory.investigated = true;
+	memory.investigatedAt = Date.now();
+
+	return memory;
+}
+
 module.exports = {
-	rememberSighting
+	rememberSighting,
+	markSightingInvestigated
 };
+
