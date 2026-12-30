@@ -171,3 +171,137 @@ button:hover {
     }
 
 }
+
+
+/* GAME LAYOUT */
+
+#gameScreen {
+	width: 100%;
+}
+
+#gameLayout {
+	display: flex;
+	align-items: stretch;
+	gap: 15px;
+	margin: 20px 0;
+	text-align: left;
+}
+
+#gameWorld {
+	flex: 0 0 auto;
+}
+
+#gameCanvas {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	border: 2px solid #505660;
+}
+
+/* CHAT WINDOW */
+
+#chatWindow {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 180px;
+	height: 384px;
+	background: #252a33;
+	border: 1px solid #454c58;
+	border-radius: 6px;
+	overflow: hidden;
+}
+
+#chatMessages {
+	flex: 1;
+	padding: 10px;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+#chatForm {
+	display: flex;
+	gap: 6px;
+	padding: 8px;
+	border-top: 1px solid #454c58;
+}
+
+#chatForm input {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+}
+
+#chatForm button {
+	width: auto;
+	flex-shrink: 0;
+	background: #3579c9;
+}
+
+/* CHAT TABS */
+
+#chatTabs {
+	display: flex;
+	gap: 4px;
+	padding: 6px 6px 0;
+	background: #1e232b;
+	border-bottom: 1px solid #454c58;
+}
+
+.chat-tab {
+	width: auto;
+	margin: 0;
+	padding: 7px 16px;
+	border: 1px solid #454c58;
+	border-bottom: none;
+	border-radius: 6px 6px 0 0;
+	background: #303640;
+	color: #c5cbd3;
+	cursor: pointer;
+	font-size: 13px;
+}
+
+.chat-tab:hover {
+	background: #3b4350;
+}
+
+.chat-tab.active {
+	background: #3579c9;
+	color: white;
+}
+
+/* NARROW GAME LAYOUT */
+
+@media (max-width: 760px) {
+
+	#gameLayout {
+		flex-direction: column;
+	}
+
+	#chatWindow {
+		width: 100%;
+		height: 220px;
+	}
+
+}
+
+
+/* CHAT TAB COLOURS */
+
+#gameScreen #chatTabs .chat-tab {
+	background: #303640;
+	color: #c5cbd3;
+}
+
+#gameScreen #chatTabs .chat-tab.active {
+	background: #3579c9;
+	color: white;
+}
+
+#gameScreen #chatTabs .chat-tab:hover {
+	filter: brightness(1.15);
+}
+
+

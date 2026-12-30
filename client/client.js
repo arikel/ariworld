@@ -1,6 +1,9 @@
 
 //const SERVER_URL = "ws://localhost:3000";
 const SERVER_URL = "ws://192.168.1.197:3000";
+
+
+
 let ws = null;
 let authenticated = false;
 let currentUser = null;
@@ -36,6 +39,21 @@ const characterNameInput = document.getElementById("characterName");
 const gameCharacterName = document.getElementById("gameCharacterName");
 const gameCharacterInfo = document.getElementById("gameCharacterInfo");
 const returnToCharactersButton = document.getElementById("returnToCharactersButton");
+
+const chatForm = document.getElementById("chatForm");
+const chatInput = document.getElementById("chatInput");
+const chatMessages = document.getElementById("chatMessages");
+
+const chatTabs = document.getElementById("chatTabs");
+const localChatTab = document.getElementById("localChatTab");
+
+// CURRENTLY SELECTED CHAT
+let activeChatId = "local";
+
+// STORE EACH CHAT'S MESSAGE HISTORY.
+const chatHistories = new Map();
+
+chatHistories.set("local", []);
 
 // CONNECT TO SERVER
 function connect() {
@@ -126,12 +144,14 @@ function handleMessage(response) {
                     mapEntities[existingIndex] = response.entity;
                 }
 
-                mapRenderer.render(
-                    currentMap,
-                    currentCharacter,
-                    otherCharacters,
-                    mapEntities
-                );
+                if (currentMap && currentCharacter) {
+					mapRenderer.render(
+						currentMap,
+						currentCharacter,
+						otherCharacters,
+						mapEntities
+					);
+				}
             }
 
             break;
@@ -150,12 +170,14 @@ function handleMessage(response) {
 					mapEntities.push(response.entity);
 				}
 
-				mapRenderer.render(
-					currentMap,
-					currentCharacter,
-					otherCharacters,
-					mapEntities
-				);
+				if (currentMap && currentCharacter) {
+					mapRenderer.render(
+						currentMap,
+						currentCharacter,
+						otherCharacters,
+						mapEntities
+					);
+				}
 			}
 
 			break;
@@ -168,12 +190,14 @@ function handleMessage(response) {
                     entity => entity.id !== response.entityId
                 );
 
-                mapRenderer.render(
-                    currentMap,
-                    currentCharacter,
-                    otherCharacters,
-                    mapEntities
-                );
+                if (currentMap && currentCharacter) {
+					mapRenderer.render(
+						currentMap,
+						currentCharacter,
+						otherCharacters,
+						mapEntities
+					);
+				}
             }
 
             break;
@@ -188,11 +212,57 @@ function handleMessage(response) {
 				typeof response.message.username === "string" &&
 				typeof response.message.message === "string"
 			) {
-				console.log(
-					response.message.username + ": " +
+				displayChatMessage(
+					response.message.username,
 					response.message.message
 				);
 			}
+
+			break;
+		
+		case "private_chat_message":
+
+			if (
+				!currentCharacter ||
+				!Number.isSafeInteger(Number(response.senderId)) ||
+				!Number.isSafeInteger(Number(response.recipientId)) ||
+				typeof response.senderName !== "string" ||
+				typeof response.recipientName !== "string" ||
+				typeof response.message !== "string"
+			) {
+				break;
+			}
+
+			// IDENTIFY THE OTHER PARTICIPANT.
+			const otherPlayerId =
+				Number(response.senderId) === Number(currentCharacter.id)
+					? Number(response.recipientId)
+					: Number(response.senderId);
+
+			const otherPlayerName =
+				Number(response.senderId) === Number(currentCharacter.id)
+					? response.recipientName
+					: response.senderName;
+
+			// CREATE THE CONVERSATION TAB IF NECESSARY.
+			const privateChatId = createPrivateChatTab(
+				otherPlayerId,
+				otherPlayerName
+			);
+
+			// STORE AND DISPLAY THE MESSAGE.
+			displayChatMessage(
+				response.senderName,
+				response.message,
+				privateChatId
+			);
+
+			break;
+
+
+		case "private_chat_error":
+
+			showMessage(response.message);
 
 			break;
 		
@@ -750,6 +820,78 @@ characterList.addEventListener("click", (event) => {
 
 });
 
+// DISPLAY A CHAT'S STORED HISTORY
+function displayChatHistory(chatId) {
+
+	chatMessages.replaceChildren();
+
+	const history = chatHistories.get(chatId) || [];
+
+	for (const entry of history) {
+
+		const line = document.createElement("div");
+
+		const name = document.createElement("strong");
+		name.textContent = entry.username + ": ";
+
+		const text = document.createElement("span");
+		text.textContent = entry.message;
+
+		line.appendChild(name);
+		line.appendChild(text);
+
+		chatMessages.appendChild(line);
+
+	}
+
+	// SHOW THE LATEST MESSAGES.
+	chatMessages.scrollTop = chatMessages.scrollHeight;
+
+}
+
+// DISPLAY AN INCOMING CHAT MESSAGE
+function displayChatMessage(username, message, chatId = "local") {
+
+	// CREATE HISTORY IF IT DOES NOT EXIST.
+	if (!chatHistories.has(chatId)) {
+		chatHistories.set(chatId, []);
+	}
+
+	// STORE THE MESSAGE.
+	chatHistories.get(chatId).push({
+		username: username,
+		message: message
+	});
+
+	// IGNORE DISPLAY IF THIS CHAT IS NOT ACTIVE.
+	if (chatId !== activeChatId) return;
+
+	// CHECK THE SCROLL POSITION.
+	const distanceFromBottom =
+		chatMessages.scrollHeight -
+		chatMessages.scrollTop -
+		chatMessages.clientHeight;
+
+	const shouldAutoScroll = distanceFromBottom < 40;
+
+	const line = document.createElement("div");
+
+	const name = document.createElement("strong");
+	name.textContent = username + ": ";
+
+	const text = document.createElement("span");
+	text.textContent = message;
+
+	line.appendChild(name);
+	line.appendChild(text);
+
+	chatMessages.appendChild(line);
+
+	if (shouldAutoScroll) {
+		chatMessages.scrollTop = chatMessages.scrollHeight;
+	}
+
+}
 
 // DISPLAY MESSAGE
 function showMessage(text) {
@@ -858,6 +1000,122 @@ characterCreateForm.addEventListener("submit", (event) => {
 
 });
 
+// SELECT A CHAT TAB
+function selectChatTab(chatId) {
+
+	activeChatId = chatId;
+
+	// UPDATE ACTIVE TAB APPEARANCE.
+	document.querySelectorAll(".chat-tab").forEach(tab => {
+		tab.classList.remove("active");
+	});
+
+	const selectedTab = document.querySelector(
+		`.chat-tab[data-chat-id="${chatId}"]`
+	);
+
+	if (selectedTab) {
+		selectedTab.classList.add("active");
+	}
+
+	// DISPLAY THE SELECTED CONVERSATION.
+	displayChatHistory(chatId);
+
+}
+
+// CREATE A PRIVATE CHAT TAB
+function createPrivateChatTab(playerId, playerName) {
+
+	const chatId = `private:${playerId}`;
+
+	// DON'T CREATE DUPLICATE TABS.
+	const existingTab = chatTabs.querySelector(
+		`[data-chat-id="${chatId}"]`
+	);
+
+	if (existingTab) {
+		return chatId;
+	}
+
+	// CREATE THE MESSAGE HISTORY.
+	chatHistories.set(chatId, []);
+
+	// CREATE THE TAB BUTTON.
+	const tab = document.createElement("button");
+
+	tab.type = "button";
+	tab.className = "chat-tab";
+	tab.dataset.chatId = chatId;
+	tab.textContent = playerName;
+
+	// SELECT THIS CONVERSATION WHEN CLICKED.
+	tab.addEventListener("click", () => {
+		selectChatTab(chatId);
+	});
+
+	// ADD THE TAB TO THE CHAT INTERFACE.
+	chatTabs.appendChild(tab);
+
+	return chatId;
+
+}
+
+// SELECT THE LOCAL CHAT TAB
+localChatTab.addEventListener("click", () => {
+	selectChatTab("local");
+});
+
+
+// CHAT FORM
+chatForm.addEventListener("submit", (event) => {
+
+	event.preventDefault();
+
+	const text = chatInput.value.trim();
+
+	if (!text) {
+		return;
+	}
+
+	let sent = false;
+
+	if (activeChatId === "local") {
+
+		sent = sendMessage({
+			type: "chat",
+			message: text
+		});
+
+	} else if (activeChatId.startsWith("private:")) {
+
+		const targetId = activeChatId.split(":")[1];
+
+		sent = sendMessage({
+			type: "private_chat",
+			targetId: Number(targetId),
+			message: text
+		});
+
+	}
+
+	if (sent) {
+		chatInput.value = "";
+	}
+
+	chatInput.focus();
+
+});
+
+
+// RELEASE CHAT INPUT FOCUS WITH ESCAPE.
+chatInput.addEventListener("keydown", (event) => {
+
+	if (event.code === "Escape") {
+		event.preventDefault();
+		chatInput.blur();
+	}
+
+});
 
 // DISCONNECT
 document.getElementById("logoutButton").addEventListener("click", () => {
@@ -936,10 +1194,17 @@ const movementKeys = {
 // KEYDOWN
 document.addEventListener("keydown", (event) => {
 
-    if (gameScreen.hidden) return;
-    if (event.target.closest("input, textarea, select")) return;
+	if (gameScreen.hidden) return;
+	if (event.target.closest("input, textarea, select")) return;
 
-    if (!movementKeys[event.code]) return;
+	// OPEN CHAT WITH ENTER.
+	if (event.code === "Enter") {
+		event.preventDefault();
+		chatInput.focus();
+		return;
+	}
+
+	if (!movementKeys[event.code]) return;
 
     event.preventDefault();
 	
@@ -1008,7 +1273,7 @@ document.addEventListener("keyup", (event) => {
         ? [...pressedMovementKeys].pop()
         : null;
 
-    console.log("KEYS HELD:", [...pressedMovementKeys]);
+	//console.log("KEYS HELD:", [...pressedMovementKeys]);
 
 });
 

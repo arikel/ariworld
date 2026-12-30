@@ -1331,9 +1331,93 @@ else if (
 				username: ws.character.name,
 				message: message.message.trim()
 			}
-		}, ws);
+		});
 	}
+	
+	// PRIVATE CHAT
+	else if (message.type === "private_chat") {
 
+		// REQUIRE A SELECTED CHARACTER.
+		if (!ws.accountId || !ws.characterId || !ws.character) {
+			ws.send(JSON.stringify({
+				type: "private_chat_error",
+				message: "You must select a character first."
+			}));
+			return;
+		}
+
+		// VALIDATE THE RECIPIENT.
+		const targetId = Number(message.targetId);
+
+		if (
+			!Number.isSafeInteger(targetId) ||
+			targetId <= 0 ||
+			targetId === Number(ws.characterId)
+		) {
+			ws.send(JSON.stringify({
+				type: "private_chat_error",
+				message: "Invalid private message recipient."
+			}));
+			return;
+		}
+
+		// VALIDATE THE MESSAGE.
+		if (
+			typeof message.message !== "string" ||
+			!message.message.trim() ||
+			message.message.length > 200
+		) {
+			ws.send(JSON.stringify({
+				type: "private_chat_error",
+				message: "Invalid private message. Maximum length is 200 characters."
+			}));
+			return;
+		}
+
+		// FIND THE RECIPIENT'S ACTIVE CONNECTION.
+		let recipient = null;
+
+		for (const client of wss.clients) {
+
+			if (
+				client !== ws &&
+				client.readyState === WebSocket.OPEN &&
+				client.character &&
+				String(client.characterId) === String(targetId)
+			) {
+				recipient = client;
+				break;
+			}
+
+		}
+
+		// INFORM THE SENDER IF THE RECIPIENT IS OFFLINE.
+		if (!recipient) {
+			ws.send(JSON.stringify({
+				type: "private_chat_error",
+				message: "That player is currently offline."
+			}));
+			return;
+		}
+
+		// CREATE A SERVER-APPROVED PRIVATE MESSAGE.
+		const privateMessage = {
+			type: "private_chat_message",
+			senderId: ws.characterId,
+			recipientId: recipient.characterId,
+			senderName: ws.character.name,
+			recipientName: recipient.character.name,
+			message: message.message.trim()
+		};
+
+		// DELIVER ONLY TO THE TWO PARTICIPANTS.
+		const packet = JSON.stringify(privateMessage);
+
+		ws.send(packet);
+		recipient.send(packet);
+
+	}
+	
 	// UNKNOWN MESSAGE
 	else {
 		ws.send(JSON.stringify({

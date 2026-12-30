@@ -123,13 +123,55 @@
     <div id="gameCharacterInfo"></div>
 
     
+	<div id="gameLayout">
+
+	<!-- GAME WORLD -->
 	<div id="gameWorld">
 
-        <canvas id="gameCanvas" width="512" height="384">
-            Your browser does not support HTML Canvas.
-        </canvas>
+		<canvas id="gameCanvas" width="512" height="384">
+			Your browser does not support HTML Canvas.
+		</canvas>
 
-    </div>
+	</div>
+
+	<!-- CHAT WINDOW -->
+	<!-- CHAT WINDOW -->
+	<div id="chatWindow">
+
+		<!-- CHAT TABS -->
+		<div id="chatTabs">
+
+			<button
+				type="button"
+				id="localChatTab"
+				class="chat-tab active"
+				data-chat-id="local"
+			>
+				Local
+			</button>
+
+		</div>
+
+		<!-- CHAT MESSAGES -->
+		<div id="chatMessages"></div>
+
+		<form id="chatForm">
+
+			<input
+				type="text"
+				id="chatInput"
+				placeholder="Type a message..."
+				maxlength="200"
+				autocomplete="off"
+			>
+
+			<button type="submit">Send</button>
+
+		</form>
+
+	</div>
+
+</div>
     
     <button id="returnToCharactersButton">
         Return to character selection
