@@ -55,7 +55,7 @@ function connect() {
 
         const response = JSON.parse(event.data);
 
-        console.log("Server:", response);
+        //console.log("Server:", response);
 
         handleMessage(response);
 
@@ -177,7 +177,25 @@ function handleMessage(response) {
             }
 
             break;
-            
+          
+          
+		
+		case "broadcast":
+
+			if (
+				response.message &&
+				response.message.type === "chat" &&
+				typeof response.message.username === "string" &&
+				typeof response.message.message === "string"
+			) {
+				console.log(
+					response.message.username + ": " +
+					response.message.message
+				);
+			}
+
+			break;
+		
         case "welcome":
 
             console.log(response.message);

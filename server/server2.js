@@ -6,6 +6,8 @@ const entityFactory = require("./entities/entityFactory");
 const npcManager = require("./entities/npcManager");
 const worldClock = require("./world/worldClock");
 const npcInteraction = require("./entities/npcInteraction");
+const npcDialogue = require("./entities/npcDialogue");
+const npcEncounterMemory = require("./entities/npcEncounterMemory");
 
 // Initialize the game world before accepting connections.
 worldManager.initialize();
@@ -14,17 +16,6 @@ worldManager.initialize();
 worldClock.start();
 
 
-// TEMPORARY WORLD CLOCK DEBUG
-/*
-setInterval(() => {
-    console.log(
-        "World clock:",
-        worldClock.getFormattedTime(),
-        "|",
-        worldClock.getTimeOfDay()
-    );
-}, 10000);
-*/
 
 // START AUTONOMOUS NPC MOVEMENT
 npcManager.start(announceEntityUpdated);
@@ -76,6 +67,42 @@ function announceEntityRemoved(entityId, mapId) {
         entityId: entityId,
         mapId: mapId
     });
+}
+
+// REMOVE AN ONLINE CHARACTER FROM THE GAME WORLD.
+function removeOnlineCharacter(characterId) {
+
+	const entityId = `player:${characterId}`;
+
+	wss.clients.forEach(client => {
+
+		if (client.characterId !== characterId || !client.character) {
+			return;
+		}
+
+		const mapId = client.character.map_id;
+
+		// Cancel active NPC interactions.
+		npcInteraction.cancelEntityInteractions(entityId);
+
+		// Cancel any pending movement-stop timer.
+		clearTimeout(client.movementStopTimer);
+		client.movementStopTimer = null;
+
+		// Announce entity removal.
+		announceEntityRemoved(entityId, mapId);
+
+		// Remove the runtime entity.
+		worldManager.removeEntity(entityId, mapId);
+
+		// Remove the connection from map tracking.
+		worldManager.removePlayer(mapId, client);
+
+		// Clear the connection's character selection.
+		client.characterId = null;
+		client.character = null;
+
+	});
 }
 
 wss.on("connection", (ws) => {
@@ -138,9 +165,33 @@ wss.on("connection", (ws) => {
                 );
 
                 if (result.success) {
-					// Clear any previous character selection
-                    ws.characterId = null;
-                    ws.character = null;
+					// CLEAN UP ANY PREVIOUS CHARACTER SELECTION.
+					if (ws.character) {
+
+						const entityId = `player:${ws.character.id}`;
+						const mapId = ws.character.map_id;
+
+						// Cancel active NPC interactions.
+						npcInteraction.cancelEntityInteractions(entityId);
+
+						// Cancel any pending movement-stop timer.
+						clearTimeout(ws.movementStopTimer);
+						ws.movementStopTimer = null;
+
+						// Announce the player leaving.
+						announceEntityRemoved(entityId, mapId);
+
+						// Remove the runtime entity.
+						worldManager.removeEntity(entityId, mapId);
+
+						// Remove the connection from map tracking.
+						worldManager.removePlayer(mapId, ws);
+					}
+
+					// CLEAR THE PREVIOUS CHARACTER SELECTION.
+					ws.characterId = null;
+					ws.character = null;
+					
                     // Associate this connection with the account
                     ws.accountId = result.accountId;
                     ws.username = result.username;
@@ -222,14 +273,19 @@ wss.on("connection", (ws) => {
                 }
 
                 const result = accountManager.deleteCharacter(
-                    message.characterId,
-                    ws.accountId
-                );
+					message.characterId,
+					ws.accountId
+				);
 
-                ws.send(JSON.stringify({
-                    type: "character_delete_result",
-                    ...result
-                }));
+				// REMOVE THE CHARACTER FROM THE WORLD IF IT IS ONLINE.
+				if (result.success) {
+					removeOnlineCharacter(result.characterId);
+				}
+
+				ws.send(JSON.stringify({
+					type: "character_delete_result",
+					...result
+				}));
             }
 
 
@@ -252,7 +308,10 @@ wss.on("connection", (ws) => {
 
 					const entityId = `player:${ws.character.id}`;
 					const mapId = ws.character.map_id;
-
+					
+					// CANCEL ACTIVE NPC INTERACTIONS.
+					npcInteraction.cancelEntityInteractions(entityId);
+					
 					// ANNOUNCE ENTITY REMOVAL
 					announceEntityRemoved(entityId, mapId);
 
@@ -983,16 +1042,42 @@ if (message.dx !== 0 && message.dy !== 0) {
 			}));
 			return;
 		}
+		
+		// GENERATE THE NPC'S GREETING BEFORE RECORDING THE ENCOUNTER.
+		const greeting = npcDialogue.generateGreeting(
+			npc,
+			playerEntity
+		);
 
-		// CONFIRM THE CONVERSATION PRIVATELY.
+		if (!greeting) {
+			npcInteraction.cancelInteraction(interaction.id);
+
+			ws.send(JSON.stringify({
+				type: "conversation_start_result",
+				success: false,
+				message: "The NPC cannot respond right now."
+			}));
+			return;
+		}
+
+		// RECORD THIS SUCCESSFUL CONVERSATION IN THE NPC'S MEMORY.
+		npcEncounterMemory.recordEncounter(
+			npc,
+			playerEntity,
+			"conversation"
+		);
+
+		// SEND THE GREETING PRIVATELY TO THE PLAYER.
 		ws.send(JSON.stringify({
 			type: "conversation_start_result",
 			success: true,
 			interactionId: interaction.id,
 			npcId: npc.id,
 			npcName: npc.name,
-			message: `You are now talking to ${npc.name}.`
+			greeting: greeting.text,
+			message: greeting.text
 		}));
+
 	}
 
 
@@ -1196,57 +1281,79 @@ else if (
     // ADMIN: DELETE CHARACTER
     else if (message.type === "admin_delete_character") {
 
-        const result = accountManager.deleteCharacter(
-            message.characterId,
-            ws.accountId
-        );
+	const result = accountManager.deleteCharacter(
+		message.characterId,
+		ws.accountId
+	);
 
-        ws.send(JSON.stringify({
-            type: "admin_delete_character_result",
-            ...result
-			}));
+	// REMOVE THE CHARACTER FROM THE WORLD IF IT IS ONLINE.
+	if (result.success) {
+		removeOnlineCharacter(result.characterId);
+	}
+
+	ws.send(JSON.stringify({
+		type: "admin_delete_character_result",
+		...result
+	}));
 	}
 }
 
 	// CHAT / BROADCAST
-    else if (message.type === "chat") {
+	else if (message.type === "chat") {
 
-                wss.clients.forEach((client) => {
+		// REQUIRE A SELECTED CHARACTER.
+		if (!ws.accountId || !ws.characterId || !ws.character) {
+			ws.send(JSON.stringify({
+				type: "chat_error",
+				message: "You must select a character first."
+			}));
+			return;
+		}
 
-                    if (
-                        client !== ws &&
-                        client.readyState === WebSocket.OPEN
-                    ) {
-                        client.send(JSON.stringify({
-                            type: "broadcast",
-                            message: message
-                        }));
-                    }
+		// VALIDATE THE CHAT MESSAGE.
+		if (
+			typeof message.message !== "string" ||
+			!message.message.trim() ||
+			message.message.length > 200
+		) {
+			ws.send(JSON.stringify({
+				type: "chat_error",
+				message: "Invalid chat message. Maximum length is 200 characters."
+			}));
+			return;
+		}
 
-                });
+		// BROADCAST ONLY SERVER-APPROVED CHAT DATA.
+		broadcastToMap(ws.character.map_id, {
+			type: "broadcast",
+			message: {
+				type: "chat",
+				username: ws.character.name,
+				message: message.message.trim()
+			}
+		}, ws);
+	}
 
-            }
+	// UNKNOWN MESSAGE
+	else {
+		ws.send(JSON.stringify({
+			type: "error",
+			message: "Unknown message type."
+		}));
+	}
 
-            // UNKNOWN MESSAGE
-            else {
-                ws.send(JSON.stringify({
-                    type: "error",
-                    message: "Unknown message type."
-                }));
-            }
+	} catch (err) {
+		console.error("Message processing error:", err);
 
-        } catch (err) {
-            console.error("Message processing error:", err);
+		if (ws.readyState === WebSocket.OPEN) {
+			ws.send(JSON.stringify({
+				type: "error",
+				message: "Internal server error."
+			}));
+		}
+	}
 
-            if (ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({
-                    type: "error",
-                    message: "Internal server error."
-                }));
-            }
-        }
-
-    });
+});
 
    
 ws.on("close", () => {
@@ -1265,7 +1372,7 @@ ws.on("close", () => {
 		const mapId = ws.character.map_id;
 		
 		// Cancel any active NPC interactions involving this player.
-		npcManager.cancelEntityInteractions(entityId);
+		npcInteraction.cancelEntityInteractions(entityId);
 
 		// ANNOUNCE ENTITY REMOVAL
 		announceEntityRemoved(entityId, mapId);

@@ -19,7 +19,7 @@ const npcSightingMemory = require("./npcSightingMemory");
 const npcEncounterMemory = require("./npcEncounterMemory");
 
 // NPC MOVEMENT MANAGER
-const NPC_MOVE_INTERVAL = 200;
+const NPC_MOVE_INTERVAL = 1200;
 
 // Each NPC has its own timer.
 const npcTimers = new Map();
@@ -687,7 +687,7 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 		npcTimers.delete(npcId);
 	}
     const timer = setTimeout(() => {
-		console.log("NPC TIMER FIRED:", npcId, mapId);
+		//console.log("NPC TIMER FIRED:", npcId, mapId);
         npcTimers.delete(npcId);
 
         const npc = worldManager.getEntity(npcId, mapId);
@@ -713,11 +713,14 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 			reconsiderNPCDecisions(npc);
 
 		}
+		
+		/*
 		console.log(
 			`NPC ${npcId} goal execution result:`,
 			goalResult
 		);
-
+		*/
+		
         // Follow the stored route when a goal is active.
         if (goalResult === "in_progress" || goalResult === "resumed") {
 			moveNPCAlongPath(npcId, mapId, onUpdated);
