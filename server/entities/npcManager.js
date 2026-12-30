@@ -14,7 +14,8 @@ const npcSoundHandler = require("./npcSoundHandler");
 const npcInvestigation = require("./npcInvestigation");
 const npcInvestigationHandler = require("./npcInvestigationHandler");
 const npcInteraction = require("./npcInteraction");
-
+const npcCommunication = require("./npcCommunication");
+const npcSightingMemory = require("./npcSightingMemory");
 
 // NPC MOVEMENT MANAGER
 const NPC_MOVE_INTERVAL = 200;
@@ -193,46 +194,74 @@ function cancelGoal(npcId, mapId, goalId) {
 // DELEGATE A REQUEST TO ANOTHER NPC.
 function delegateRequest(npc, message) {
 
-    if (!npc || !message) {
-        return false;
-    }
+	if (!npc || !message) {
+		return false;
+	}
 
-    // Find another NPC with the guard role on the same map.
-    const entities = worldManager.getMapEntities(npc.mapId);
+	// FIND A GUARD ON THE SAME MAP.
+	const entities = worldManager.getMapEntities(npc.mapId);
 
-    const guard = entities.find(entity =>
-        entity.type === "npc" &&
-        entity.data?.role === "guard" &&
-        entity.id !== npc.id
-    );
+	const guard = entities.find(entity =>
+		entity.type === "npc" &&
+		entity.data?.role === "guard" &&
+		entity.id !== npc.id
+	);
 
-    if (!guard) {
-        console.log(`NPC ${npc.name} could not find a village guard.`);
-        return false;
-    }
+	if (!guard) {
+		console.log(`NPC ${npc.name} could not find a village guard.`);
+		return false;
+	}
 
-    // Send a new request to the guard.
-    const delegatedMessage = entityMessageManager.sendMessage({
+	let delegatedType;
+	let delegatedData;
 
-        senderId: npc.id,
-        recipientId: guard.id,
-        type: "request_help",
+	// DELEGATE A REQUEST FOR HELP.
+	if (message.type === "request_help") {
 
-        priority: message.priority ?? 1,
+		delegatedType = "request_help";
 
-        data: {
-            message: `Delegated request from ${npc.name}: ${message.data?.message ?? "The village needs help."}`,
-            urgency: message.data?.urgency ?? "normal"
-        }
+		delegatedData = {
+			message: `Delegated request from ${npc.name}: ${message.data?.message ?? "The village needs help."}`,
+			urgency: message.data?.urgency ?? "normal"
+		};
 
-    });
+	}
 
-    console.log(
-        `NPC ${npc.name} delegated the request to ${guard.name}.`
-    );
+	// DELEGATE A REPORTED SIGHTING.
+	else if (message.type === "report_sighting") {
 
-    return Boolean(delegatedMessage);
+		delegatedType = "report_sighting";
+
+		delegatedData = {
+			...message.data,
+			reportedBy: npc.name
+		};
+
+	} else {
+		return false;
+	}
+
+	// SEND THE DELEGATED MESSAGE.
+	const delegatedMessage = npcCommunication.sendNPCMessage(
+		npc,
+		guard,
+		delegatedType,
+		delegatedData,
+		message.priority ?? 1
+	);
+
+	if (!delegatedMessage) {
+		console.log(`NPC ${npc.name} could not send the delegated message.`);
+		return false;
+	}
+
+	console.log(
+		`NPC ${npc.name} delegated ${message.type} to ${guard.name}.`
+	);
+
+	return true;
 }
+
 
 // UPDATE ONE NPC'S CURRENT GOAL
 function updateNPCGoal(npcId, mapId, onUpdated) {
@@ -681,9 +710,22 @@ function handleNPCMessage(npcId, mapId, message) {
 	// Retrieve this NPC's private AI brain.
 	const brain = npcBrains.get(npc.id);
     
+    // REMEMBER REPORTED SIGHTINGS.
+	if (message.type === "report_sighting") {
+		const remembered = npcSightingMemory.rememberSighting(
+			npc,
+			message
+		);
+
+		if (!remembered) {
+			return false;
+		}
+	}
+	
     if (!interpretation) {
         return false;
     }
+    
 	// Let the NPC decide how to respond.
     const decision = npcDecisionMaker.evaluateMessage(
         npc,
@@ -719,7 +761,26 @@ function handleNPCMessage(npcId, mapId, message) {
         if (interpretation.reaction === "seek_safety") {
             destination = npc.data.safeLocation;
         }
+        
+		// INVESTIGATE A REPORTED SIGHTING.
+		if (interpretation.reaction === "assess_sighting") {
 
+			const sighting = message.data;
+
+			if (
+				sighting &&
+				typeof sighting.mapId === "string" &&
+				Number.isInteger(sighting.x) &&
+				Number.isInteger(sighting.y)
+			) {
+				destination = {
+					mapId: sighting.mapId,
+					x: sighting.x,
+					y: sighting.y
+				};
+			}
+		}
+		
         if (destination) {
 
             const assigned = assignGoal(npc.id, {

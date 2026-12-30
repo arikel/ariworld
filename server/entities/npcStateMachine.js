@@ -74,7 +74,10 @@ function createBrain(initialState = "idle") {
 			knownEntities: new Map(),
 
 			// Sounds detected through hearing.
-			heardSounds: new Map()
+			heardSounds: new Map(),
+			
+			// Sightings reported by other entities.
+			reportedSightings: new Map()
 		}
 	};
 }

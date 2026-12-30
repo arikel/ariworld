@@ -4,47 +4,60 @@ const npcMessageHandler = require("./entities/npcMessageHandler");
 
 // TEST NPCS.
 const npcs = [
-    {
-        id: "npc:elder",
-        name: "Village Elder",
-        type: "npc",
-        data: { role: "elder" }
-    },
-    {
-        id: "npc:guard",
-        name: "Village Guard",
-        type: "npc",
-        data: { role: "guard" }
-    },
-    {
-        id: "npc:villager",
-        name: "Village Villager",
-        type: "npc",
-        data: { role: "villager" }
-    }
+	{
+		id: "npc:elder",
+		name: "Village Elder",
+		type: "npc",
+		data: { role: "elder" }
+	},
+	{
+		id: "npc:guard",
+		name: "Village Guard",
+		type: "npc",
+		data: { role: "guard" }
+	},
+	{
+		id: "npc:villager",
+		name: "Village Villager",
+		type: "npc",
+		data: { role: "villager" }
+	}
 ];
 
-// INCOMING MESSAGE.
-const message = {
-    id: "message:1",
-    senderId: "npc:elder",
-    recipientId: "npc:guard",
-    type: "request_help",
-    data: {
-        message: "The village is under attack!",
-        urgency: "high"
-    }
-};
+// TEST MESSAGES.
+const messages = [
+	{
+		type: "request_help",
+		senderId: "player:test",
+		data: {
+			message: "The village needs help!",
+			urgency: "high"
+		}
+	},
+	{
+		type: "report_sighting",
+		senderId: "npc:guard",
+		data: {
+			entityName: "Unknown Visitor",
+			mapId: "start",
+			x: 12,
+			y: 6
+		}
+	}
+];
 
 // TEST EACH NPC'S INTERPRETATION.
-for (const npc of npcs) {
+for (const message of messages) {
 
-    console.log(`\n${npc.name} receives a request:`);
+	console.log(`\nMESSAGE TYPE: ${message.type}`);
 
-    const interpretation = npcMessageHandler.handleMessage(
-        npc,
-        message
-    );
+	for (const npc of npcs) {
 
-    console.log(interpretation);
+		const interpretation = npcMessageHandler.handleMessage(
+			npc,
+			message
+		);
+
+		console.log(npc.name, interpretation?.reaction ?? "No interpretation");
+	}
 }

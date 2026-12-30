@@ -14,78 +14,79 @@ const pendingDecisions = new Map();
 
 // EVALUATE ONE NPC'S INTERPRETATION OF A MESSAGE.
 function evaluateMessage(npc, message, interpretation, brain, isReconsideration = false) {
-    if (!npc || npc.type !== "npc") {
-        return null;
-    }
 
-    if (!message || !interpretation) {
-        return null;
-    }
-	
+	if (!npc || npc.type !== "npc") {
+		return null;
+	}
+
+	if (!message || !interpretation) {
+		return null;
+	}
+
 	// VALIDATE MESSAGE PRIORITY.
-    const messagePriority = message.priority ?? 1;
+	const messagePriority = message.priority ?? 1;
 
-    if (
-        typeof messagePriority !== "number" ||
-        !Number.isFinite(messagePriority) ||
-        messagePriority < 1 ||
-        messagePriority > 10
-    ) {
-        return null;
-    }
-	
+	if (
+		typeof messagePriority !== "number" ||
+		!Number.isFinite(messagePriority) ||
+		messagePriority < 1 ||
+		messagePriority > 10
+	) {
+		return null;
+	}
+
 	const role = npc.data?.role;
 
-    let decision = null;
-    let reason = "";
-	
+	let decision = null;
+	let reason = "";
+
 	// CHECK WHETHER THE NPC IS ALREADY BUSY.
-    if (brain?.goal) {
+	if (brain?.goal) {
 
-        const goalPriority = brain.goal.priority ?? 1;
+		const goalPriority = brain.goal.priority ?? 1;
 
-        if (
-            typeof goalPriority !== "number" ||
-            !Number.isFinite(goalPriority) ||
-            goalPriority < 1 ||
-            goalPriority > 10
-        ) {
-            return null;
-        }
+		if (
+			typeof goalPriority !== "number" ||
+			!Number.isFinite(goalPriority) ||
+			goalPriority < 1 ||
+			goalPriority > 10
+		) {
+			return null;
+		}
 
-        if (messagePriority > goalPriority) {
+		if (messagePriority > goalPriority) {
 
-            decision = "accept";
-            reason = "This request is more important than my current task.";
+			decision = "accept";
+			reason = "This request is more important than my current task.";
 
-        } else {
+		} else {
 
-            decision = "postpone";
-            reason = "I am already occupied with another task.";
+			decision = "postpone";
+			reason = "I am already occupied with another task.";
 
-        }
-    }
-    
-    // EVALUATE A REQUEST FOR HELP.
-    if (!decision && message.type === "request_help") {
+		}
+	}
 
-        switch (interpretation.reaction) {
+	// EVALUATE A REQUEST FOR HELP.
+	if (!decision && message.type === "request_help") {
 
-            case "protect_village":
+		switch (interpretation.reaction) {
 
-                decision = "accept";
-                reason = "Protecting the village is part of my duty.";
+			case "protect_village":
 
-                break;
+				decision = "accept";
+				reason = "Protecting the village is part of my duty.";
 
-            case "seek_safety":
+				break;
 
-                decision = "accept";
-                reason = "My safety is at risk.";
+			case "seek_safety":
 
-                break;
+				decision = "accept";
+				reason = "My safety is at risk.";
 
-            case "consider_request":
+				break;
+
+			case "consider_request":
 
 				if (isReconsideration) {
 
@@ -101,28 +102,63 @@ function evaluateMessage(npc, message, interpretation, brain, isReconsideration 
 
 				break;
 
-            default:
+			default:
 
-                decision = "ignore";
-                reason = "This request is not relevant to me.";
+				decision = "ignore";
+				reason = "This request is not relevant to me.";
 
-        }
-    }
+		}
+	}
 
-    if (!decision || !validDecisions.includes(decision)) {
-        return null;
-    }
+	// EVALUATE A REPORTED SIGHTING.
+	if (!decision && message.type === "report_sighting") {
 
-    return {
-        npcId: npc.id,
-        npcName: npc.name,
+		switch (interpretation.reaction) {
 
-        messageId: message.id ?? null,
-        senderId: message.senderId ?? null,
+			case "consider_sighting":
+				if (isReconsideration) {
+					decision = "delegate";
+					reason = "The village guard should investigate this sighting.";
+				} else {
+					decision = "postpone";
+					reason = "I should consider the significance of this sighting.";
+				}
+				break;
 
-        decision,
-        reason
-    };
+			case "assess_sighting":
+
+				decision = "accept";
+				reason = "I must assess possible threats to the village.";
+
+				break;
+
+			case "remain_cautious":
+
+				decision = "accept";
+				reason = "I should take care around the reported location.";
+
+				break;
+
+			default:
+
+				decision = "ignore";
+				reason = "This sighting is not relevant to me.";
+
+		}
+	}
+
+	if (!decision || !validDecisions.includes(decision)) {
+		return null;
+	}
+
+	return {
+		npcId: npc.id,
+		npcName: npc.name,
+		messageId: message.id ?? null,
+		senderId: message.senderId ?? null,
+		decision,
+		reason
+	};
 }
 
 // EVALUATE ONE NPC'S INTERPRETATION OF A WORLD EVENT.
