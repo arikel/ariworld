@@ -1,4 +1,4 @@
-
+const worldManager = require("../worldManager");
 
 // STORE ACTIVE INTERACTIONS.
 const activeInteractions = new Map();
@@ -135,6 +135,47 @@ function getInteraction(interactionId) {
 	return activeInteractions.get(interactionId) || null;
 }
 
+
+// CHECK WHETHER AN ACTIVE INTERACTION IS STILL VALID.
+function validateInteraction(interactionId, radius = 1) {
+
+	const interaction = activeInteractions.get(interactionId);
+
+	if (!interaction || interaction.status !== "active") {
+		return false;
+	}
+
+	// FIND BOTH PARTICIPANTS IN THE WORLD.
+	const npc = worldManager.getEntity(
+		interaction.npcId,
+		interaction.mapId
+	);
+
+	const target = worldManager.getEntity(
+		interaction.targetId,
+		interaction.mapId
+	);
+
+	// CANCEL IF EITHER PARTICIPANT IS NO LONGER ON THIS MAP.
+	if (!npc || !target) {
+		cancelInteraction(interactionId);
+		return false;
+	}
+
+	// CALCULATE THE DISTANCE BETWEEN PARTICIPANTS.
+	const distance = Math.abs(npc.x - target.x) +
+		Math.abs(npc.y - target.y);
+
+	// CANCEL IF THEY HAVE MOVED TOO FAR APART.
+	if (distance > radius) {
+		cancelInteraction(interactionId);
+		return false;
+	}
+
+	return true;
+}
+
+
 // GET ALL INTERACTIONS INVOLVING AN ENTITY.
 function getEntityInteractions(entityId) {
 
@@ -183,5 +224,6 @@ module.exports = {
 	cancelInteraction,
 	getInteraction,
 	getEntityInteractions,
-	cancelEntityInteractions
+	cancelEntityInteractions,
+	validateInteraction
 };

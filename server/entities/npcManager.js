@@ -487,6 +487,15 @@ function moveNPCAlongPath(npcId, mapId, onUpdated) {
     // Advance the route only after successful movement.
     goal.pathIndex++;
 
+	// CHECK WHETHER THE NPC HAS MOVED AWAY FROM ACTIVE INTERACTIONS.
+	const interactions = npcInteraction.getEntityInteractions(npcId);
+
+	for (const interaction of interactions) {
+		if (interaction.status === "active") {
+			npcInteraction.validateInteraction(interaction.id);
+		}
+	}
+
     const updatedNPC = worldManager.getEntity(npcId, mapId);
 
     if (updatedNPC && onUpdated) {

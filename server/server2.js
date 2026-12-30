@@ -707,7 +707,12 @@ if (message.dx !== 0 && message.dy !== 0) {
 						`player:${character.id}`,
 						character.map_id
 					);
-
+					
+					// CANCEL ACTIVE INTERACTIONS BEFORE LEAVING THE MAP.
+					npcInteraction.cancelEntityInteractions(
+						`player:${character.id}`
+					);
+					
 					// Move the player's runtime entity between maps.
 					worldManager.removeEntity(
 						`player:${character.id}`,
@@ -830,6 +835,19 @@ if (message.dx !== 0 && message.dy !== 0) {
 						}
 					}
 				);
+				
+				// CHECK WHETHER THE PLAYER HAS MOVED AWAY FROM ACTIVE NPC INTERACTIONS.
+				if (entityUpdated) {
+					const interactions = npcInteraction.getEntityInteractions(
+						playerEntity.id
+					);
+
+					for (const interaction of interactions) {
+						if (interaction.status === "active") {
+							npcInteraction.validateInteraction(interaction.id);
+						}
+					}
+				}
 
 				if (entityUpdated) {
 					announceEntityUpdated(playerEntity);
