@@ -15,6 +15,9 @@ window.mapRenderer = {
     spriteSheet: null,
     spriteLoaded: false,
 	
+	selectedEntity: null,
+	clickListenerAttached: false,
+	
 	// INDIVIDUAL CHARACTER ANIMATION STATES
     animationStates: {},
     
@@ -61,7 +64,17 @@ window.mapRenderer = {
         }
 
         this.context = this.canvas.getContext("2d");
+		
+		// ATTACH THE CANVAS CLICK LISTENER ONLY ONCE.
+		if (!this.clickListenerAttached) {
 
+			this.canvas.addEventListener("click", event => {
+				this.handleCanvasClick(event);
+			});
+
+			this.clickListenerAttached = true;
+		}
+		
         if (!this.context) {
             console.error("Could not initialize Canvas 2D context.");
             return false;
@@ -205,43 +218,153 @@ updateCharacterAnimation(character) {
 
 },
 
+// FIND THE ENTITY UNDER A CANVAS POSITION
+getEntityAt(canvasX, canvasY) {
 
-	// DRAW A CHARACTER SPRITE
-    drawCharacter(character, tileSize) {
+	const map = this.lastMap;
+	const entities = this.lastMapEntities;
 
-        if (!this.spriteLoaded) {
-            return;
-        }
+	if (!map || !Array.isArray(entities)) {
+		return null;
+	}
 
-        const state = this.updateCharacterAnimation(character);
+	const tileSize = map.tileSize;
 
-        const frameWidth = 32;
-        const frameHeight = 64;
+	// CHECK IN REVERSE DRAWING ORDER.
+	for (let i = entities.length - 1; i >= 0; i--) {
 
-        const frame = Math.max(0, Math.min(3, state.frame));
-        const row = Math.max(0, Math.min(3, state.row));
+		const entity = entities[i];
+		// DON'T SELECT OUR OWN PLAYER.
+		if (
+			this.lastCharacter &&
+			entity?.id === `player:${this.lastCharacter.id}`
+		) {
+			continue;
+		}
+		if (!entity || !Number.isSafeInteger(entity.x) ||
+			!Number.isSafeInteger(entity.y)) {
+			continue;
+		}
 
-        const sourceX = frame * frameWidth;
-        const sourceY = row * frameHeight;
+		let left;
+		let top;
+		let width;
+		let height;
 
-        const playerX = state.renderX * tileSize;
+		if (entity.type === "npc") {
 
-		const playerY =	state.renderY * tileSize + tileSize - frameHeight;
-        this.context.drawImage(
-            this.spriteSheet,
-            sourceX,
-            sourceY,
-            frameWidth,
-            frameHeight,
-            playerX,
-            playerY,
-            frameWidth,
-            frameHeight
-        );
+			const centerX = entity.x * tileSize + tileSize / 2;
+			const centerY = entity.y * tileSize + tileSize / 2;
 
-    },
-    
-    // DRAW A BASIC NPC
+			left = centerX - 9;
+			top = centerY - 12;
+			width = 18;
+			height = 22;
+
+		} else if (entity.type === "player") {
+
+			const state = this.updateCharacterAnimation(entity);
+
+			left = state.renderX * tileSize;
+			top = state.renderY * tileSize + tileSize - 64;
+			width = 32;
+			height = 64;
+
+		} else {
+			continue;
+		}
+
+		if (
+			canvasX >= left &&
+			canvasX <= left + width &&
+			canvasY >= top &&
+			canvasY <= top + height
+		) {
+			return entity;
+		}
+	}
+
+	return null;
+},
+
+// HANDLE CLICKS ON THE GAME CANVAS
+handleCanvasClick(event) {
+
+	const rect = this.canvas.getBoundingClientRect();
+
+	// CONVERT SCREEN COORDINATES TO CANVAS COORDINATES.
+	const scaleX = this.canvas.width / rect.width;
+	const scaleY = this.canvas.height / rect.height;
+
+	const canvasX = (event.clientX - rect.left) * scaleX;
+	const canvasY = (event.clientY - rect.top) * scaleY;
+
+	// FIND THE ENTITY UNDER THE CURSOR.
+	const entity = this.getEntityAt(canvasX, canvasY);
+
+	// UPDATE THE CURRENT SELECTION.
+	this.selectedEntity = entity;
+	
+	// UPDATE THE ENTITY ACTION MENU.
+	displayEntityActionMenu(entity);
+	
+	// REDRAW IMMEDIATELY AFTER SELECTION CHANGES.
+	if (
+		this.lastMap &&
+		this.lastCharacter
+	) {
+		this.render(
+			this.lastMap,
+			this.lastCharacter,
+			this.lastOtherCharacters,
+			this.lastMapEntities
+		);
+	}
+	if (entity) {
+		console.log("Selected entity:", entity.name, entity.type, entity.id);
+	} else {
+		console.log("Entity selection cleared.");
+	}
+},
+
+// DRAW A CHARACTER SPRITE
+drawCharacter(character, tileSize) {
+
+	if (!this.spriteLoaded) {
+		return;
+	}
+
+	const state = this.updateCharacterAnimation(character);
+
+	const frameWidth = 32;
+	const frameHeight = 64;
+
+	const frame = Math.max(0, Math.min(3, state.frame));
+	const row = Math.max(0, Math.min(3, state.row));
+
+	const sourceX = frame * frameWidth;
+	const sourceY = row * frameHeight;
+
+	const playerX = state.renderX * tileSize;
+
+	const playerY =	state.renderY * tileSize + tileSize - frameHeight;
+	this.context.drawImage(
+		this.spriteSheet,
+		sourceX,
+		sourceY,
+		frameWidth,
+		frameHeight,
+		playerX,
+		playerY,
+		frameWidth,
+		frameHeight
+	);
+
+},
+
+
+
+// DRAW A BASIC NPC
 drawNPC(entity, tileSize) {
 
     const ctx = this.context;
@@ -325,7 +448,51 @@ drawPlayerEntity(entity, tileSize) {
 		);
 
     },
-     
+
+// DRAW THE SELECTION HIGHLIGHT
+drawSelectionHighlight(entity, tileSize) {
+
+	if (!entity) return;
+
+	const ctx = this.context;
+
+	let centerX;
+	let centerY;
+	let radius;
+
+	if (entity.type === "npc") {
+
+		centerX = entity.x * tileSize + tileSize / 2;
+		centerY = entity.y * tileSize + tileSize / 2;
+		radius = 16;
+
+	} else if (entity.type === "player") {
+
+		const state = this.updateCharacterAnimation(entity);
+
+		centerX = state.renderX * tileSize + tileSize / 2;
+		centerY = state.renderY * tileSize + tileSize / 2;
+		radius = 19;
+
+	} else {
+		return;
+	}
+
+	ctx.save();
+
+	ctx.strokeStyle = "#ffd54a";
+	ctx.lineWidth = 2;
+	ctx.shadowColor = "#ffcc33";
+	ctx.shadowBlur = 7;
+
+	ctx.beginPath();
+	ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+	ctx.stroke();
+
+	ctx.restore();
+},
+
+
     // DRAW THE MAP
     render(map, character, otherCharacters = [], entities = []) {
 
@@ -486,7 +653,25 @@ if (Array.isArray(entities)) {
             this.drawCharacter(character, tileSize);
 
         }
+		
+		// DRAW THE SELECTED ENTITY HIGHLIGHT.
+		if (this.selectedEntity) {
 
+			const selectedEntity = entities.find(
+				entity => entity.id === this.selectedEntity.id
+			);
+
+			if (selectedEntity) {
+				this.selectedEntity = selectedEntity;
+				this.drawSelectionHighlight(
+					selectedEntity,
+					tileSize
+				);
+			} else {
+				this.selectedEntity = null;
+			}
+		}
+		
         // Start or continue animation if someone is walking.
         const hasWalkingCharacters = Object.values(
             this.animationStates

@@ -304,4 +304,61 @@ button:hover {
 	filter: brightness(1.15);
 }
 
+/* GAME WORLD POSITIONING */
+#gameWorld {
+	position:relative;
+	display:inline-block;
+}
+
+/* FLOATING ENTITY ACTION MENU */
+#entityActionMenu {
+	position:absolute;
+	z-index:10;
+	min-width:120px;
+	padding:8px;
+	background:#252a33;
+	border:1px solid #d6a64f;
+	border-radius:6px;
+	box-shadow:0 3px 12px rgba(0,0,0,0.5);
+	color:#ffffff;
+	font-size:13px;
+}
+
+/* HIDDEN MENU */
+#entityActionMenu[hidden] {
+	display:none;
+}
+
+/* SELECTED ENTITY NAME */
+#entityActionTitle {
+	margin-bottom:6px;
+	padding-bottom:6px;
+	border-bottom:1px solid #454c58;
+	font-weight:bold;
+	text-align:center;
+}
+
+/* ACTION BUTTONS */
+#entityActionButtons {
+	display:flex;
+	flex-direction:column;
+	gap:4px;
+}
+
+#entityActionButtons button {
+	width:100%;
+	margin:0;
+	padding:6px 10px;
+	background:#303640;
+	color:#ffffff;
+	border:1px solid #454c58;
+	border-radius:4px;
+	cursor:pointer;
+	font-size:12px;
+}
+
+#entityActionButtons button:hover {
+	background:#3579c9;
+}
+
 

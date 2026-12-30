@@ -47,6 +47,11 @@ const chatMessages = document.getElementById("chatMessages");
 const chatTabs = document.getElementById("chatTabs");
 const localChatTab = document.getElementById("localChatTab");
 
+// ENTITY ACTION MENU
+const entityActionMenu = document.getElementById("entityActionMenu");
+const entityActionTitle = document.getElementById("entityActionTitle");
+const entityActionButtons = document.getElementById("entityActionButtons");
+
 // CURRENTLY SELECTED CHAT
 let activeChatId = "local";
 
@@ -999,6 +1004,53 @@ characterCreateForm.addEventListener("submit", (event) => {
     });
 
 });
+
+// DISPLAY THE ACTION MENU FOR A SELECTED ENTITY
+function displayEntityActionMenu(entity) {
+
+	if (!entity) {
+		entityActionMenu.hidden = true;
+		entityActionButtons.replaceChildren();
+		return;
+	}
+
+	// DISPLAY THE ENTITY NAME.
+	entityActionTitle.textContent = entity.name;
+
+	// CLEAR PREVIOUS ACTIONS.
+	entityActionButtons.replaceChildren();
+
+	let actions = [];
+
+	// DETERMINE AVAILABLE ACTIONS BY ENTITY TYPE.
+	switch (entity.type) {
+
+		case "npc":
+			actions = ["Talk", "Inspect"];
+			break;
+
+		case "player":
+			actions = ["Private Message", "Inspect"];
+			break;
+
+		default:
+			entityActionMenu.hidden = true;
+			return;
+	}
+
+	// CREATE THE ACTION BUTTONS.
+	for (const action of actions) {
+
+		const button = document.createElement("button");
+
+		button.type = "button";
+		button.textContent = action;
+
+		entityActionButtons.appendChild(button);
+	}
+
+	entityActionMenu.hidden = false;
+}
 
 // SELECT A CHAT TAB
 function selectChatTab(chatId) {
