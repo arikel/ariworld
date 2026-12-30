@@ -699,6 +699,46 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 		// UPDATE THIS NPC'S AWARENESS OF NEARBY ENTITIES.
 		npcAwareness.updateAwareness(npcId, mapId);
 		
+		// PAUSE MOVEMENT DURING AN ACTIVE CONVERSATION.
+		const interactions = npcInteraction.getEntityInteractions(npcId);
+
+		const talking = interactions.some(interaction =>
+			interaction.npcId === npcId &&
+			interaction.status === "active" &&
+			interaction.conversation.started
+		);
+
+		if (talking) {
+
+			// STOP THE NPC'S WALKING ANIMATION.
+			if (npc.movement?.moving) {
+
+				const stopped = worldManager.updateEntity(
+					npcId,
+					mapId,
+					{
+						movement: {
+							moving: false
+						}
+					}
+				);
+
+				if (stopped && onUpdated) {
+					onUpdated(npc);
+				}
+			}
+
+			// KEEP THE NPC'S BRAIN ACTIVE WITHOUT MOVING.
+			scheduleNPC(
+				npcId,
+				mapId,
+				onUpdated,
+				NPC_MOVE_INTERVAL
+			);
+
+			return;
+		}
+		
         // UPDATE ANY ACTIVE SOUND INVESTIGATION.
 		if (updateNPCInvestigation(npcId)) {
 			scheduleNPC(npcId, mapId, onUpdated, NPC_MOVE_INTERVAL);

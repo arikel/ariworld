@@ -84,7 +84,117 @@ function generateGreeting(npc, player) {
 	};
 }
 
+// GENERATE A RESPONSE TO A PLAYER MESSAGE.
+function generateResponse(npc, player, message) {
+
+	if (
+		!npc ||
+		npc.type !== "npc" ||
+		!player ||
+		player.type !== "player" ||
+		typeof message !== "string" ||
+		!message.trim()
+	) {
+		return null;
+	}
+
+	const text = message.trim().toLowerCase();
+	const role = npc.data?.role;
+
+	let dialogue = null;
+
+	// RECOGNISE SIMPLE GREETINGS.
+	if (/^(hello|hi|hey|greetings)\b/.test(text)) {
+
+		switch (role) {
+			case "elder":
+				dialogue = "It is good to speak with you. What would you like to know?";
+				break;
+
+			case "guard":
+				dialogue = "Greetings. Is there something concerning the village?";
+				break;
+
+			case "villager":
+				dialogue = "Hello again! How are things with you?";
+				break;
+
+			default:
+				dialogue = "Hello. What can I do for you?";
+		}
+
+	} else if (text.includes("help")) {
+
+		switch (role) {
+			case "elder":
+				dialogue = "Perhaps I can help. Tell me what troubles you.";
+				break;
+
+			case "guard":
+				dialogue = "If someone is in danger, tell me where.";
+				break;
+
+			case "villager":
+				dialogue = "I will help if I can, though I'm not sure what to do.";
+				break;
+
+			default:
+				dialogue = "What kind of help do you need?";
+		}
+
+	} else if (
+		text.includes("village") ||
+		text.includes("greenhaven")
+	) {
+
+		switch (role) {
+			case "elder":
+				dialogue = "Greenhaven is our home. We must look after it.";
+				break;
+
+			case "guard":
+				dialogue = "My duty is to keep Greenhaven safe.";
+				break;
+
+			case "villager":
+				dialogue = "It's a peaceful place, most of the time.";
+				break;
+
+			default:
+				dialogue = "Greenhaven is an interesting place.";
+		}
+
+	} else {
+
+		switch (role) {
+			case "elder":
+				dialogue = "Tell me more. I am listening.";
+				break;
+
+			case "guard":
+				dialogue = "I see. Is there anything else?";
+				break;
+
+			case "villager":
+				dialogue = "Oh, really? I hadn't thought about that.";
+				break;
+
+			default:
+				dialogue = "I see.";
+		}
+
+	}
+
+	return {
+		npcId: npc.id,
+		npcName: npc.name,
+		playerId: player.id,
+		playerName: player.name,
+		text: dialogue
+	};
+}
 
 module.exports = {
-	generateGreeting
+	generateGreeting,
+	generateResponse
 };

@@ -62,6 +62,9 @@ let activeChatId = "local";
 // STORE EACH CHAT'S MESSAGE HISTORY.
 const chatHistories = new Map();
 
+// STORE NPC CHAT INTERACTION IDS.
+const npcChatInteractions = new Map();
+
 chatHistories.set("local", []);
 
 // CONNECT TO SERVER
@@ -278,7 +281,8 @@ function handleMessage(response) {
 			// CREATE OR REUSE THE NPC CONVERSATION TAB.
 			const npcChatId = createNPCChatTab(
 				response.npcId,
-				response.npcName
+				response.npcName,
+				response.interactionId
 			);
 
 			// SELECT THE NPC CONVERSATION.
@@ -292,6 +296,33 @@ function handleMessage(response) {
 			);
 
 			break;
+		
+		case "conversation_message_result": {
+
+			if (!response.success) {
+				showMessage(response.message);
+				break;
+			}
+
+			// FIND THE CORRESPONDING NPC CHAT TAB.
+			const npcChatId = `npc:${response.npcId}`;
+
+			// DISPLAY THE PLAYER'S MESSAGE.
+			displayChatMessage(
+				response.playerMessage.speakerName,
+				response.playerMessage.text,
+				npcChatId
+			);
+
+			// DISPLAY THE NPC'S RESPONSE.
+			displayChatMessage(
+				response.npcMessage.speakerName,
+				response.npcMessage.text,
+				npcChatId
+			);
+
+			break;
+		}
 			
 		case "private_chat_error":
 
@@ -430,13 +461,14 @@ function handleMessage(response) {
 			movementPending = false;
 			
 			//console.log("MOVE ACK:", movementKeyDown, movementDirection);
+			/*
 			console.log(
 				"MOVE ACK:",
 				"direction:", movementDirection,
 				"elapsed:", Math.round(performance.now() - movementSentAt),
 				"next key:", movementKey
 			);
-			
+			*/
 			
 			if (!response.success) {
 
@@ -1298,10 +1330,11 @@ function createPrivateChatTab(playerId, playerName) {
 }
 
 // CREATE AN NPC CONVERSATION TAB
-function createNPCChatTab(npcId, npcName) {
-
+function createNPCChatTab(npcId, npcName, interactionId) {
+	
 	const chatId = `npc:${npcId}`;
-
+	npcChatInteractions.set(chatId, interactionId);
+	
 	// DON'T CREATE DUPLICATE TABS.
 	const existingTab = chatTabs.querySelector(
 		`[data-chat-id="${chatId}"]`
@@ -1399,9 +1432,25 @@ chatForm.addEventListener("submit", (event) => {
 			targetId: Number(targetId),
 			message: text
 		});
+	
+	} else if (activeChatId.startsWith("npc:")) {
+
+		const npcId = activeChatId.substring(4);
+		const interactionId = npcChatInteractions.get(activeChatId);
+
+		sent = sendMessage({
+			type: "conversation_message",
+			npcId: npcId,
+			interactionId: interactionId,
+			message: text
+		});
 
 	}
-
+	console.log("CHAT SEND DEBUG:", {
+		activeChatId,
+		npcInteractionId: npcChatInteractions.get(activeChatId),
+		text
+	});
 	if (sent) {
 		chatInput.value = "";
 	}
@@ -1471,7 +1520,7 @@ function moveCharacter(dx, dy) {
     });
 	
 	//console.log("MOVE ACKNOWLEDGED", response.x, response.y, movementDirection);
-    console.log("MOVE SENT:", dx, dy, "KEY DOWN:", movementKeyDown);
+	//console.log("MOVE SENT:", dx, dy, "KEY DOWN:", movementKeyDown);
     if (!sent) {
         movementPending = false;
     }

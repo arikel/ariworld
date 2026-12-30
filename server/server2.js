@@ -1089,6 +1089,174 @@ if (message.dx !== 0 && message.dy !== 0) {
 	}
 
 
+	// PLAYER: SEND A MESSAGE TO AN NPC
+	else if (message.type === "conversation_message") {
+
+		// REQUIRE AN AUTHENTICATED PLAYER.
+		if (!ws.accountId || !ws.characterId || !ws.character) {
+			ws.send(JSON.stringify({
+				type: "conversation_message_result",
+				success: false,
+				message: "You must select a character first."
+			}));
+			return;
+		}
+
+		// VALIDATE THE MESSAGE.
+		if (
+			typeof message.message !== "string" ||
+			!message.message.trim() ||
+			message.message.length > 200
+		) {
+			ws.send(JSON.stringify({
+				type: "conversation_message_result",
+				success: false,
+				message: "Invalid message. Maximum length is 200 characters."
+			}));
+			return;
+		}
+
+		// VALIDATE THE INTERACTION ID.
+		if (
+			typeof message.interactionId !== "string" ||
+			!message.interactionId
+		) {
+			ws.send(JSON.stringify({
+				type: "conversation_message_result",
+				success: false,
+				message: "Invalid conversation."
+			}));
+			return;
+		}
+
+		// FIND THE PLAYER'S RUNTIME ENTITY.
+		const playerEntity = worldManager.getEntity(
+			`player:${ws.characterId}`,
+			ws.character.map_id
+		);
+
+		if (!playerEntity) {
+			ws.send(JSON.stringify({
+				type: "conversation_message_result",
+				success: false,
+				message: "Your character is not present in the world."
+			}));
+			return;
+		}
+
+		// FIND THE ACTIVE INTERACTION.
+		const interaction = npcInteraction.getInteraction(
+			message.interactionId
+		);
+		
+		console.log("CONVERSATION DEBUG:", {
+			messageNpcId: message.npcId,
+			messageInteractionId: message.interactionId,
+			playerEntityId: playerEntity.id,
+			playerMapId: playerEntity.mapId,
+			interaction: interaction ? {
+				npcId: interaction.npcId,
+				targetId: interaction.targetId,
+				mapId: interaction.mapId,
+				status: interaction.status
+			} : null
+		});
+		
+		if (
+			!interaction ||
+			interaction.status !== "active" ||
+			interaction.targetId !== playerEntity.id ||
+			interaction.npcId !== message.npcId ||
+			interaction.mapId !== playerEntity.mapId
+		) {
+			ws.send(JSON.stringify({
+				type: "conversation_message_result",
+				success: false,
+				message: "This conversation is no longer available."
+			}));
+			return;
+		}
+
+		// VALIDATE THAT THE PARTICIPANTS ARE STILL CLOSE ENOUGH.
+		if (!npcInteraction.validateInteraction(interaction.id)) {
+			ws.send(JSON.stringify({
+				type: "conversation_message_result",
+				success: false,
+				message: "You are too far away to continue talking."
+			}));
+			return;
+		}
+
+		// FIND THE NPC.
+		const npc = worldManager.getEntity(
+			interaction.npcId,
+			interaction.mapId
+		);
+
+		if (!npc || npc.type !== "npc") {
+			ws.send(JSON.stringify({
+				type: "conversation_message_result",
+				success: false,
+				message: "That NPC is no longer available."
+			}));
+			return;
+		}
+
+		// GENERATE THE NPC'S RESPONSE.
+		const response = npcDialogue.generateResponse(
+			npc,
+			playerEntity,
+			message.message.trim()
+		);
+
+		if (!response) {
+			ws.send(JSON.stringify({
+				type: "conversation_message_result",
+				success: false,
+				message: "The NPC cannot respond right now."
+			}));
+			return;
+		}
+
+		// RECORD THE PLAYER'S MESSAGE.
+		const playerMessage = npcInteraction.addConversationMessage(
+			interaction.id,
+			playerEntity.id,
+			playerEntity.name,
+			message.message.trim()
+		);
+
+		if (!playerMessage) {
+			ws.send(JSON.stringify({
+				type: "conversation_message_result",
+				success: false,
+				message: "Could not record your message."
+			}));
+			return;
+		}
+
+		// RECORD THE NPC'S RESPONSE.
+		const npcMessage = npcInteraction.addConversationMessage(
+			interaction.id,
+			npc.id,
+			npc.name,
+			response.text
+		);
+
+		// SEND BOTH MESSAGES PRIVATELY TO THE PLAYER.
+		ws.send(JSON.stringify({
+			type: "conversation_message_result",
+			success: true,
+			interactionId: interaction.id,
+			npcId: npc.id,
+			playerMessage: playerMessage,
+			npcMessage: npcMessage
+			
+		}));
+
+	}
+
+
 // ADMIN: DASHBOARD AND ACCOUNT MANAGEMENT
 else if (
 
