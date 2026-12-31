@@ -64,6 +64,12 @@ function createBrain(initialState = "idle") {
 		// The currently scheduled or active routine activity.
 		activity: null,
 		
+		// Private data for autonomous wandering.
+		wander: {
+			route: null,
+			pauseUntil: null
+		},
+		
 		// The most recently completed or replaced goal.
 		previousGoal: null,
 

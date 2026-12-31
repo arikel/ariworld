@@ -18,11 +18,151 @@ const npcCommunication = require("./npcCommunication");
 const npcSightingMemory = require("./npcSightingMemory");
 const npcEncounterMemory = require("./npcEncounterMemory");
 
-// NPC MOVEMENT MANAGER
-const NPC_MOVE_INTERVAL = 1200;
+// NPC AI AND MOVEMENT TIMING
 
-// Each NPC has its own timer.
+// INTERVAL FOR HIGH-LEVEL AI PROCESSING.
+const NPC_AI_INTERVAL = 1200;
+
+// INTERVAL BETWEEN INDIVIDUAL MOVEMENT STEPS.
+const NPC_STEP_INTERVAL = 300;
+
+// EACH NPC HAS ITS OWN AI TIMER.
 const npcTimers = new Map();
+
+// EACH NPC HAS ITS OWN MOVEMENT TIMER.
+const npcMovementTimers = new Map();
+
+// STOP THE MOVEMENT TIMER FOR ONE NPC.
+function stopNPCMovementTimer(npcId) {
+
+	const timer = npcMovementTimers.get(npcId);
+
+	if (timer) {
+		clearTimeout(timer);
+		npcMovementTimers.delete(npcId);
+	}
+}
+
+
+// SCHEDULE THE NEXT MOVEMENT STEP FOR ONE NPC.
+function scheduleNPCMovement(npcId, mapId, onUpdated, delay = NPC_STEP_INTERVAL) {
+
+	// DO NOT CREATE A SECOND MOVEMENT TIMER.
+	if (npcMovementTimers.has(npcId)) {
+		return;
+	}
+
+	const timer = setTimeout(() => {
+
+		npcMovementTimers.delete(npcId);
+
+		const npc = worldManager.getEntity(npcId, mapId);
+		const brain = npcBrains.get(npcId);
+
+		if (!npc || !brain || npc.type !== "npc") {
+			return;
+		}
+
+		// DO NOT MOVE AN NPC DURING A PLAYER CONVERSATION.
+		const interactions = npcInteraction.getEntityInteractions(npcId);
+
+		const talking = interactions.some(interaction =>
+			interaction.npcId === npcId &&
+			interaction.status === "active" &&
+			interaction.conversation.started
+		);
+
+		if (talking) {
+			return;
+		}
+
+		// FOLLOW AN ACTIVE GOAL'S PATH.
+		if (brain.goal) {
+
+			moveNPCAlongPath(npcId, mapId, onUpdated);
+
+		}
+
+		// CONTINUE WANDERING ALONG A STORED ROUTE.
+		else if (brain.state === "wandering") {
+
+			const wander = brain.wander;
+
+			// CHECK WHETHER THE NPC HAS REACHED ITS DESTINATION.
+			if (
+				wander.route &&
+				wander.route.pathIndex >= wander.route.path.length
+			) {
+				wander.route = null;
+
+				// STOP THE WALKING ANIMATION.
+				const stopped = worldManager.updateEntity(
+					npcId,
+					mapId,
+					{
+						movement: {
+							moving: false
+						}
+					}
+				);
+
+				if (stopped && onUpdated) {
+					onUpdated(
+						worldManager.getEntity(npcId, mapId)
+					);
+				}
+
+				// TAKE A RANDOM BREAK BEFORE WANDERING AGAIN.
+				wander.pauseUntil = Date.now() +
+					1000 + Math.floor(Math.random() * 3001);
+			}
+
+			// WAIT UNTIL THE NPC'S PAUSE HAS ENDED.
+			if (
+				wander.pauseUntil &&
+				Date.now() < wander.pauseUntil
+			) {
+				// REMAIN STILL.
+			}
+
+			else {
+
+				wander.pauseUntil = null;
+
+				// CHOOSE A NEW DESTINATION WHEN NECESSARY.
+				if (!wander.route) {
+					createWanderingRoute(npc, brain);
+				}
+
+				// FOLLOW THE STORED ROUTE.
+				if (wander.route) {
+					moveNPCAlongWanderingRoute(
+						npcId,
+						mapId,
+						onUpdated
+					);
+				}
+			}
+		}
+
+		// SCHEDULE ANOTHER STEP WHILE MOVEMENT IS APPROPRIATE.
+		if (
+			brain.goal ||
+			brain.state === "wandering"
+		) {
+			scheduleNPCMovement(
+				npcId,
+				mapId,
+				onUpdated,
+				NPC_STEP_INTERVAL + Math.floor(Math.random() * 101)
+			);
+		}
+
+	}, delay);
+
+	npcMovementTimers.set(npcId, timer);
+}
+
 
 // Each NPC has its own private AI brain.
 const npcBrains = new Map();
@@ -87,78 +227,116 @@ function transitionNPC(npcId, event, notify = true) {
 	return true;
 }
 
-// FIND A RANDOM VALID NEIGHBOURING TILE
-function chooseRandomMove(npc) {
+// FIND A RANDOM DISTANT WANDERING DESTINATION.
+function chooseWanderingDestination(npc) {
 
-    const map = worldManager.getMap(npc.mapId);
+	const map = worldManager.getMap(npc.mapId);
 
-    if (!map) {
-        return null;
-    }
+	if (!map) {
+		return null;
+	}
 
-    const possibleMoves = [];
+	const possibleDestinations = [];
 
-    for (const direction of directions) {
+	// SEARCH FOR WALKABLE TILES AT A REASONABLE DISTANCE.
+	for (let y = 0; y < map.height; y++) {
+		for (let x = 0; x < map.width; x++) {
 
-        const x = npc.x + direction.dx;
-        const y = npc.y + direction.dy;
+			const distance =
+				Math.abs(x - npc.x) +
+				Math.abs(y - npc.y);
 
-        if (
-            x < 0 || y < 0 ||
-            x >= map.width || y >= map.height
-        ) {
-            continue;
-        }
+			if (distance < 3 || distance > 7) {
+				continue;
+			}
 
-        const tileId = map.tiles[y][x];
-        const tileType = map.tileTypes[String(tileId)];
+			const tileId = map.tiles[y][x];
+			const tileType = map.tileTypes[String(tileId)];
 
-        if (!tileType || !tileType.walkable) {
-            continue;
-        }
+			if (!tileType || !tileType.walkable) {
+				continue;
+			}
 
-        possibleMoves.push({
-            x,
-            y,
-            direction: direction.name
-        });
-    }
+			possibleDestinations.push({ x, y });
+		}
+	}
 
-    if (possibleMoves.length === 0) {
-        return null;
-    }
+	if (possibleDestinations.length === 0) {
+		return null;
+	}
 
-    return possibleMoves[
-        Math.floor(Math.random() * possibleMoves.length)
-    ];
+	// RETURN ONE RANDOM CANDIDATE.
+	return possibleDestinations[
+		Math.floor(Math.random() * possibleDestinations.length)
+	];
+}
+
+// CREATE A NEW WANDERING ROUTE FOR ONE NPC.
+function createWanderingRoute(npc, brain) {
+
+	const destination = chooseWanderingDestination(npc);
+
+	if (!destination) {
+		return false;
+	}
+
+	const map = worldManager.getMap(npc.mapId);
+
+	const path = pathfinding.findPath(
+		map,
+		npc.x,
+		npc.y,
+		destination.x,
+		destination.y
+	);
+
+	if (!path || path.length === 0) {
+		return false;
+	}
+
+	// STORE THE DESTINATION AND ITS COMPLETE PATH.
+	brain.wander.route = {
+		target: destination,
+		path,
+		pathIndex: 0
+	};
+
+	return true;
 }
 
 // ASSIGN A GOAL TO ONE NPC
 function assignGoal(npcId, goal) {
 
-    const brain = npcBrains.get(npcId);
+	const brain = npcBrains.get(npcId);
 
-    if (!brain || !npcGoalExecutor.validateGoal(goal)) {
-        return false;
-    }
+	if (!brain || !npcGoalExecutor.validateGoal(goal)) {
+		return false;
+	}
 
-    // Assign the goal, respecting its priority.
-    const assigned = npcStateMachine.setGoal(brain, goal);
+	// ASSIGN THE GOAL, RESPECTING ITS PRIORITY.
+	const assigned = npcStateMachine.setGoal(brain, goal);
 
-    if (!assigned) return false;
+	if (!assigned) return false;
 
-    // Begin travelling if not already travelling.
-    if (brain.state !== "travelling") {
+	// DISCARD ANY EXISTING WANDERING ROUTE.
+	brain.wander.route = null;
+	brain.wander.pauseUntil = null;
 
-        const started = transitionNPC(
+	// CANCEL ANY PENDING WANDERING MOVEMENT.
+	stopNPCMovementTimer(npcId);
+
+	// BEGIN TRAVELLING IF NOT ALREADY TRAVELLING.
+	if (brain.state !== "travelling") {
+
+		const started = transitionNPC(
 			npcId,
 			"start_travelling"
 		);
 
-        if (!started) return false;
-    }
+		if (!started) return false;
+	}
 
-    return true;
+	return true;
 }
 
 // EXECUTE ONE NPC INVESTIGATION DECISION.
@@ -632,58 +810,72 @@ function moveNPCAlongPath(npcId, mapId, onUpdated) {
     return true;
 }
 
-// UPDATE ONE NPC
-function updateNPC(npcId, mapId, onUpdated) {
 
-    const npc = worldManager.getEntity(npcId, mapId);
-	
-	// Only NPCs in the wandering state can wander.
-    const brain = npcBrains.get(npcId);
+// MOVE ONE NPC ONE STEP ALONG ITS WANDERING ROUTE.
+function moveNPCAlongWanderingRoute(npcId, mapId, onUpdated) {
 
-    if (!brain || brain.state !== "wandering") {
-        return false;
-    }
-    
-    if (!npc || npc.type !== "npc") {
-        return false;
-    }
+	const npc = worldManager.getEntity(npcId, mapId);
+	const brain = npcBrains.get(npcId);
 
-    const move = chooseRandomMove(npc);
-	
-	if (!move) {
-
-		const stopped = worldManager.updateEntity(
-			npcId,
-			mapId,
-			{
-				movement: {
-					moving: false
-				}
-			}
-		);
-
+	if (!npc || !brain || !brain.wander?.route) {
 		return false;
 	}
-    const updated = worldManager.updateEntity(npcId, mapId, {
-        x: move.x,
-        y: move.y,
-        movement: {
-            moving: true,
-            direction: move.direction
-        }
-    });
 
-    if (!updated) {
-        return false;
-    }
+	const route = brain.wander.route;
 
-    const updatedNPC = worldManager.getEntity(npcId, mapId);
+	if (!route.path || route.pathIndex >= route.path.length) {
+		return false;
+	}
 
-    if (updatedNPC && onUpdated) {
-        onUpdated(updatedNPC);
-    }
+	const nextPosition = route.path[route.pathIndex];
 
-    return true;
+	const dx = nextPosition.x - npc.x;
+	const dy = nextPosition.y - npc.y;
+
+	const direction = {
+		"0,-1": "up",
+		"0,1": "down",
+		"-1,0": "left",
+		"1,0": "right"
+	}[`${dx},${dy}`];
+
+	if (!direction) {
+		return false;
+	}
+
+	const updated = worldManager.updateEntity(npcId, mapId, {
+		x: nextPosition.x,
+		y: nextPosition.y,
+		movement: {
+			moving: true,
+			direction
+		}
+	});
+
+	if (!updated) {
+		// DISCARD THE BLOCKED ROUTE.
+		brain.wander.route = null;
+		return false;
+	}
+
+	route.pathIndex++;
+
+	// VALIDATE ANY ACTIVE INTERACTIONS.
+	const interactions = npcInteraction.getEntityInteractions(npcId);
+
+	for (const interaction of interactions) {
+		if (interaction.status === "active") {
+			npcInteraction.validateInteraction(interaction.id);
+		}
+	}
+
+	const updatedNPC = worldManager.getEntity(npcId, mapId);
+
+	if (updatedNPC && onUpdated) {
+		onUpdated(updatedNPC);
+	}
+
+	return true;
 }
 
 // RECONSIDER PENDING DECISIONS WHEN AN NPC IS AVAILABLE.
@@ -788,7 +980,10 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 				// ALLOW NORMAL NPC BEHAVIOUR TO RESUME BELOW.
 
 			} else {
-
+				
+				// CANCEL ANY PENDING MOVEMENT STEP.
+				stopNPCMovementTimer(npcId);
+				
 				// STOP THE NPC'S WALKING ANIMATION.
 				if (npc.movement?.moving) {
 
@@ -812,7 +1007,7 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 					npcId,
 					mapId,
 					onUpdated,
-					NPC_MOVE_INTERVAL
+					NPC_AI_INTERVAL
 				);
 
 				return;
@@ -846,7 +1041,7 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 
         // UPDATE ANY ACTIVE SOUND INVESTIGATION.
 		if (updateNPCInvestigation(npcId)) {
-			scheduleNPC(npcId, mapId, onUpdated, NPC_MOVE_INTERVAL);
+			scheduleNPC(npcId, mapId, onUpdated, NPC_AI_INTERVAL);
 			return;
 		}
         // Evaluate this NPC's current goal.
@@ -868,12 +1063,14 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 		);
 		*/
 		
-        // Follow the stored route when a goal is active.
-        if (goalResult === "in_progress" || goalResult === "resumed") {
-			moveNPCAlongPath(npcId, mapId, onUpdated);
-		}
-		else if (goalResult === "no_goal" || goalResult === "unreachable") {
-			updateNPC(npcId, mapId, onUpdated);
+		// START MOVEMENT INDEPENDENTLY OF THE AI UPDATE.
+		if (
+			goalResult === "in_progress" ||
+			goalResult === "resumed" ||
+			goalResult === "no_goal" ||
+			goalResult === "unreachable"
+		) {
+			scheduleNPCMovement(npcId, mapId, onUpdated);
 		}
 
         // Schedule this NPC's next movement independently.
@@ -881,7 +1078,7 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
             npcId,
             mapId,
             onUpdated,
-            NPC_MOVE_INTERVAL
+            NPC_AI_INTERVAL
         );
 
     }, delay);
@@ -1306,7 +1503,7 @@ function start(onUpdated, onStateChanged) {
     worldClock.onHourChanged(updateRoutines);
     updateRoutines(worldClock.getTime());
 
-    // Finally, start each NPC's independent movement timer.
+    // Finally, start each NPC's independent AI timer.
     for (const mapId of worldManager.getMapIds()) {
 
         const entities = worldManager.getMapEntities(mapId);
@@ -1318,7 +1515,7 @@ function start(onUpdated, onStateChanged) {
             }
 
             const initialDelay = Math.floor(
-                Math.random() * NPC_MOVE_INTERVAL
+                Math.random() * NPC_AI_INTERVAL
             );
 
             scheduleNPC(
@@ -1545,6 +1742,14 @@ function applyScheduledState(npcId, role, hour) {
 
 		return false;
 	}
+	
+	// CANCEL ANY PENDING MOVEMENT.
+	stopNPCMovementTimer(npcId);
+
+	// CLEAR OLD WANDERING DATA.
+	brain.wander.route = null;
+	brain.wander.pauseUntil = null;
+	
 
 	// Clear an existing routine goal without resuming
 	// any suspended goals.
@@ -1726,6 +1931,13 @@ function stop() {
     }
 
     npcTimers.clear();
+    
+    // CLEAR ALL NPC MOVEMENT TIMERS.
+	for (const timer of npcMovementTimers.values()) {
+		clearTimeout(timer);
+	}
+
+	npcMovementTimers.clear();
 }
 
 // REMOVE ONE NPC AND CLEAN UP ITS RESOURCES.
@@ -1752,6 +1964,10 @@ function removeNPC(npcId, mapId) {
 		clearTimeout(timer);
 		npcTimers.delete(npcId);
 	}
+
+	// STOP THIS NPC'S MOVEMENT TIMER.
+	stopNPCMovementTimer(npcId);
+
 
 	// UNSUBSCRIBE THE NPC FROM INCOMING MESSAGES.
 	const listener = npcMessageListeners.get(npcId);
@@ -1818,10 +2034,8 @@ function cancelEntityInteractions(entityId) {
 }
 
 module.exports = {
-    chooseRandomMove,
-    updateNPC,
-    start,
-    stop,
+	start,
+	stop,
     sendEvent,
     applyScheduledState,
     assignGoal,
