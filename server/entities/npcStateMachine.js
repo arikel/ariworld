@@ -78,9 +78,13 @@ function createBrain(initialState = "idle") {
 
 		// Server-side awareness and perception memory.
 		awareness: {
+			
 			// Entities detected through sight.
 			knownEntities: new Map(),
-
+			
+			// Entities already acknowledged through ambient speech.
+			spokenAboutEntities: new Set(),
+			
 			// Sounds detected through hearing.
 			heardSounds: new Map(),
 			

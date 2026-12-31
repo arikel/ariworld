@@ -200,10 +200,17 @@ function handleMessage(response) {
 
 					mapEntities[existingIndex] = {
 						...response.entity,
+
+						// PRESERVE THE NPC'S PUBLIC AI STATE.
 						...(existingEntity.type === "npc" && existingEntity.state
 							? { state: existingEntity.state }
+							: {}),
+
+						// PRESERVE ANY ACTIVE SPEECH BUBBLE.
+						...(existingEntity.speechBubble
+							? { speechBubble: existingEntity.speechBubble }
 							: {})
-					};
+							};
 
 				} else {
 					mapEntities.push(response.entity);
@@ -268,7 +275,7 @@ function handleMessage(response) {
           
           
 		
-		case "broadcast":
+				case "broadcast":
 
 			if (
 				response.message &&
@@ -280,6 +287,41 @@ function handleMessage(response) {
 					response.message.username,
 					response.message.message
 				);
+
+				// FIND THE PLAYER WHO SENT THE MESSAGE.
+				const speakerId = `player:${response.message.characterId}`;
+
+				// CHECK OUR OWN CHARACTER FIRST.
+				let speaker = null;
+
+				if (
+					currentCharacter &&
+					speakerId === `player:${currentCharacter.id}`
+				) {
+					speaker = currentCharacter;
+				} else {
+					speaker = mapEntities.find(
+						entity => entity.id === speakerId
+					);
+				}
+
+				// ATTACH THE SPEECH BUBBLE.
+				if (speaker) {
+					speaker.speechBubble = {
+						message: response.message.message,
+						expiresAt: Date.now() + 10000
+					};
+
+					// REDRAW THE MAP.
+					if (currentMap && currentCharacter) {
+						mapRenderer.render(
+							currentMap,
+							currentCharacter,
+							otherCharacters,
+							mapEntities
+						);
+					}
+				}
 			}
 
 			break;
@@ -296,6 +338,26 @@ function handleMessage(response) {
 					response.message,
 					"local"
 				);
+
+				// STORE THE SPEECH ON THE CORRESPONDING NPC.
+				const npc = mapEntities.find(
+					entity => entity.id === response.npcId
+				);
+
+				if (npc) {
+					npc.speechBubble = {
+						message: response.message,
+						expiresAt: Date.now() + 10000
+					};
+
+					// REDRAW THE MAP TO SHOW THE NEW BUBBLE.
+					mapRenderer.render(
+						currentMap,
+						currentCharacter,
+						otherCharacters,
+						mapEntities
+					);
+				}
 			}
 
 			break;

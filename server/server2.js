@@ -1605,6 +1605,7 @@ else if (
 			type: "broadcast",
 			message: {
 				type: "chat",
+				characterId: ws.characterId,
 				username: ws.character.name,
 				message: message.message.trim()
 			}

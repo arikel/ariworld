@@ -372,6 +372,109 @@ drawCharacter(character, tileSize) {
 	);
 },
 
+// WRAP TEXT TO FIT WITHIN A MAXIMUM WIDTH.
+wrapText(text, maxWidth) {
+
+	const ctx = this.context;
+	const words = text.split(/\s+/);
+	const lines = [];
+
+	let currentLine = "";
+
+	for (const word of words) {
+
+		const testLine = currentLine
+			? `${currentLine} ${word}`
+			: word;
+
+		if (
+			currentLine &&
+			ctx.measureText(testLine).width > maxWidth
+		) {
+			lines.push(currentLine);
+			currentLine = word;
+
+		} else {
+			currentLine = testLine;
+		}
+	}
+
+	if (currentLine) {
+		lines.push(currentLine);
+	}
+
+	return lines;
+},
+
+	// DRAW A SPEECH BUBBLE.
+	drawSpeechBubble(entity, centerX, spriteTop) {
+
+		if (
+			!entity.speechBubble ||
+			Date.now() >= entity.speechBubble.expiresAt
+		) {
+			return;
+		}
+
+		const ctx = this.context;
+		const message = entity.speechBubble.message;
+
+		ctx.font = "11px sans-serif";
+		ctx.textAlign = "center";
+		ctx.textBaseline = "middle";
+
+		const maxTextWidth = 160;
+		const paddingX = 7;
+		const paddingY = 5;
+		const lineHeight = 14;
+
+		const lines = this.wrapText(message, maxTextWidth);
+
+		const textWidth = Math.max(
+			...lines.map(line => ctx.measureText(line).width)
+		);
+
+		const bubbleWidth = textWidth + paddingX * 2;
+		const bubbleHeight = lines.length * lineHeight + paddingY * 2;
+
+		const bubbleX = centerX - bubbleWidth / 2;
+		const bubbleY = spriteTop - 21 - bubbleHeight - 5;
+
+		// BUBBLE BACKGROUND.
+		ctx.fillStyle = "#fff8dc";
+		ctx.strokeStyle = "#493c2b";
+		ctx.lineWidth = 1;
+
+		ctx.beginPath();
+		ctx.roundRect(
+			bubbleX,
+			bubbleY,
+			bubbleWidth,
+			bubbleHeight,
+			5
+		);
+		ctx.fill();
+		ctx.stroke();
+
+		// SPEECH BUBBLE TAIL.
+		ctx.beginPath();
+		ctx.moveTo(centerX - 4, bubbleY + bubbleHeight);
+		ctx.lineTo(centerX, bubbleY + bubbleHeight + 5);
+		ctx.lineTo(centerX + 4, bubbleY + bubbleHeight);
+		ctx.closePath();
+		ctx.fill();
+		ctx.stroke();
+
+		// DRAW EACH LINE OF SPEECH.
+		ctx.fillStyle = "#302719";
+
+		lines.forEach((line, index) => {
+			const textY = bubbleY + paddingY +
+				lineHeight / 2 + index * lineHeight;
+
+			ctx.fillText(line, centerX, textY);
+		});
+	},
 
 // DRAW AN NPC
 drawNPC(entity, tileSize) {
@@ -416,6 +519,10 @@ drawNPC(entity, tileSize) {
 		ctx.fillStyle = "#d8d8d8";
 		ctx.fillText(entity.state, centerX, spriteTop - 3);
 	}
+	
+	// DRAW THE NPC'S SPEECH BUBBLE.
+	this.drawSpeechBubble(entity, centerX, spriteTop);
+
 },
 
 
@@ -642,7 +749,22 @@ if (Array.isArray(entities)) {
         ) {
 
             this.drawCharacter(entity, tileSize);
+			
+			// DRAW THE PLAYER'S SPEECH BUBBLE.
+			const state = this.updateCharacterAnimation(entity);
 
+			const bubbleCenterX =
+				state.renderX * tileSize + tileSize / 2;
+
+			const bubbleSpriteTop =
+				state.renderY * tileSize + tileSize - 64;
+
+			this.drawSpeechBubble(
+				entity,
+				bubbleCenterX,
+				bubbleSpriteTop
+			);
+            
             // Display the player's name.
             const centerX = entity.x * tileSize + tileSize / 2;
             const centerY = entity.y * tileSize;
@@ -676,7 +798,20 @@ if (Array.isArray(entities)) {
         ) {
 
             this.drawCharacter(character, tileSize);
+			// DRAW OUR OWN SPEECH BUBBLE.
+			const ownState = this.updateCharacterAnimation(character);
 
+			const ownCenterX =
+				ownState.renderX * tileSize + tileSize / 2;
+
+			const ownSpriteTop =
+				ownState.renderY * tileSize + tileSize - 64;
+
+			this.drawSpeechBubble(
+				character,
+				ownCenterX,
+				ownSpriteTop
+			);
         }
 		
 		// DRAW THE SELECTED ENTITY HIGHLIGHT.
@@ -696,6 +831,30 @@ if (Array.isArray(entities)) {
 				this.selectedEntity = null;
 			}
 		}
+		
+		// CHECK FOR ACTIVE SPEECH BUBBLES ON ALL ENTITIES.
+		const hasActiveSpeechBubbles =
+			entities.some(entity =>
+				entity.speechBubble &&
+				Date.now() < entity.speechBubble.expiresAt
+			) ||
+			(
+				character &&
+				character.speechBubble &&
+				Date.now() < character.speechBubble.expiresAt
+			);
+		
+		
+		// KEEP REDRAWING WHILE A SPEECH BUBBLE IS VISIBLE.
+		if (
+			hasActiveSpeechBubbles &&
+			this.animationFrameId === null
+		) {
+			this.animationFrameId = requestAnimationFrame(
+				time => this.animate(time)
+			);
+		}
+		
 		
         // Start or continue animation if someone is walking.
         const hasWalkingCharacters = Object.values(

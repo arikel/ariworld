@@ -922,6 +922,146 @@ function reconsiderNPCDecisions(npc) {
     return decisions;
 }
 
+
+// CONSIDER MAKING AN AMBIENT REMARK ABOUT A VISIBLE ENTITY.
+function tryAmbientSpeech(npc) {
+
+	if (!npc || npc.type !== "npc") {
+		return false;
+	}
+
+	const brain = npcBrains.get(npc.id);
+
+	if (!brain || !brain.awareness) {
+		return false;
+	}
+
+	if (!onAmbientSpeechCallback) {
+		return false;
+	}
+
+	const now = Date.now();
+
+	// RESPECT THIS NPC'S INDIVIDUAL SPEECH COOLDOWN.
+	const nextSpeechAt = npcSpeechCooldowns.get(npc.id) || 0;
+
+	if (now < nextSpeechAt) {
+		return false;
+	}
+
+	const awareness = brain.awareness;
+	const knownEntities = awareness.knownEntities;
+	const spokenAbout = awareness.spokenAboutEntities;
+
+	// ALLOW NEW REMARKS IF AN ENTITY RETURNS TO SIGHT.
+	for (const entityId of spokenAbout) {
+
+		const memory = knownEntities.get(entityId);
+
+		if (!memory || !memory.visible) {
+			spokenAbout.delete(entityId);
+		}
+	}
+
+	// FIND ENTITIES THAT HAVE NOT YET PROMPTED A REMARK.
+	const candidates = [];
+
+	for (const [entityId, memory] of knownEntities) {
+
+		if (
+			memory.visible &&
+			!spokenAbout.has(entityId)
+		) {
+			candidates.push(memory);
+		}
+	}
+
+	if (candidates.length === 0) {
+		return false;
+	}
+
+	// CHOOSE ONE OBSERVATION.
+	const observed = candidates[
+		Math.floor(Math.random() * candidates.length)
+	];
+
+	const dialogue = {
+		villager: {
+			player: [
+				"Oh, we have a visitor! brings them here. brings them here. brings them here. brings them here.",
+				"Someone's come to see us. brings them here. brings them here. brings them here. brings them here.",
+				"I wonder what brings them here. brings them here. brings them here. brings them here. brings them here.",
+				"The village has been unusually quiet lately, and I wonder what might be happening beyond the woods."
+			],
+			npc: [
+				`There's ${observed.name} again.`,
+				`${observed.name} is nearby.`,
+				"Nice to see some familiar faces."
+			]
+		},
+
+		guard: {
+			player: [
+				"We have a visitor. I'll keep watch.",
+				"Someone's entered the area.",
+				"Another visitor. I'll stay alert."
+			],
+			npc: [
+				`${observed.name} is nearby.`,
+				"Everything looks calm for now.",
+				"I'll keep an eye on things."
+			]
+		},
+
+		elder: {
+			player: [
+				"Ah, a visitor. How welcome.",
+				"Someone has come to Greenhaven.",
+				"It is always good to see new faces."
+			],
+			npc: [
+				`${observed.name} is here too.`,
+				"Life in the village goes on.",
+				"It is good to see everyone about."
+			]
+		}
+	};
+
+	const roleDialogue = dialogue[npc.data.role];
+	const availableLines = roleDialogue?.[observed.type];
+
+	const message = availableLines
+		? availableLines[
+			Math.floor(Math.random() * availableLines.length)
+		]
+		: observed.type === "player"
+			? "Someone's come by."
+			: `${observed.name} is nearby.`;
+
+	// ANNOUNCE THE REMARK.
+	const announced = onAmbientSpeechCallback(npc, message);
+
+	if (!announced) {
+		return false;
+	}
+
+	spokenAbout.add(observed.id);
+
+	// SCHEDULE THIS NPC'S NEXT POSSIBLE REMARK.
+	const cooldown = NPC_SPEECH_MIN_INTERVAL +
+		Math.random() * (
+			NPC_SPEECH_MAX_INTERVAL - NPC_SPEECH_MIN_INTERVAL
+		);
+
+	npcSpeechCooldowns.set(
+		npc.id,
+		now + cooldown
+	);
+
+	return true;
+}
+
+
 // SCHEDULE THE NEXT MOVEMENT FOR ONE NPC
 function scheduleNPC(npcId, mapId, onUpdated, delay) {
 	// REPLACE ANY EXISTING TIMER FOR THIS NPC.
@@ -1048,6 +1188,11 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 				}
 			}
 		}
+
+		
+		// CONSIDER MAKING AN AMBIENT REMARK.
+		tryAmbientSpeech(npc);
+
 
         // UPDATE ANY ACTIVE SOUND INVESTIGATION.
 		if (updateNPCInvestigation(npcId)) {
@@ -1947,6 +2092,9 @@ function stop() {
 	}
 
 	npcMovementTimers.clear();
+	
+	// CLEAR AMBIENT SPEECH COOLDOWNS.
+	npcSpeechCooldowns.clear();
 }
 
 // REMOVE ONE NPC AND CLEAN UP ITS RESOURCES.
@@ -1991,7 +2139,10 @@ function removeNPC(npcId, mapId) {
 
 	// REMOVE THE NPC'S PRIVATE AI BRAIN.
 	npcBrains.delete(npcId);
-
+	
+	// REMOVE THIS NPC'S SPEECH COOLDOWN.
+	npcSpeechCooldowns.delete(npcId);
+	
 	console.log(`NPC ${npcId} was removed from the world.`);
 
 	return true;
