@@ -14,45 +14,55 @@ window.mapRenderer = {
     lastMapEntities: [],
     spriteSheet: null,
     spriteLoaded: false,
+	spriteLoadPromise: null,
 	
 	selectedEntity: null,
 	clickListenerAttached: false,
 	
 	// INDIVIDUAL CHARACTER ANIMATION STATES
     animationStates: {},
-    
-    // LOAD CHARACTER SPRITES
-    loadSprites() {
+	
+	// LOAD CHARACTER SPRITES
+	async loadSprites() {
 
-        if (this.spriteSheet) {
-            return;
-        }
+		if (this.spriteLoadPromise) {
+			return this.spriteLoadPromise;
+		}
 
-        this.spriteSheet = new Image();
+		this.spriteLoadPromise = spriteManager.loadDefinition(
+			"assets/sprites/player.json"
+		).then(sprite => {
 
-        this.spriteSheet.onload = () => {
+			this.spriteSheet = sprite.image;
+			this.spriteLoaded = true;
 
-            this.spriteLoaded = true;
+			console.log("Character sprites loaded.");
 
-            console.log("Character sprites loaded.");
-
-            if (currentMap && currentCharacter) {
+			if (currentMap && currentCharacter) {
 				this.render(
 					currentMap,
 					currentCharacter,
 					otherCharacters,
 					mapEntities
 				);
-            }
-        };
+			}
 
-        this.spriteSheet.onerror = () => {
-            console.error("Could not load character sprites.");
-        };
+			return sprite;
 
-        this.spriteSheet.src =
-            "assets/characters/placeholder.png";
-    },
+		}).catch(error => {
+
+			console.error("Could not load character sprites:", error);
+
+			this.spriteLoadPromise = null;
+
+			return null;
+		});
+
+		return this.spriteLoadPromise;
+	},
+
+    
+    
     // INITIALIZE CANVAS
     init() {
 
@@ -87,136 +97,119 @@ window.mapRenderer = {
 	},
 
 
-// UPDATE CHARACTER ANIMATION STATE
-updateCharacterAnimation(character) {
+	// UPDATE CHARACTER ANIMATION STATE
+	updateCharacterAnimation(character) {
 
-    const key = String(character.id);
-	/*
-	console.log(
-    "ANIMATION INPUT:",
-    character.name,
-    character.movement
-	);
-	*/
-    let state = this.animationStates[key];
+		const key = typeof character.id === "string" &&
+			character.id.includes(":")
+			? character.id
+			: `player:${character.id}`;
 
-    // Map authoritative directions to sprite rows.
-    const directionRows = {
-        down: 0,
-        up: 1,
-        right: 2,
-        left: 3
-    };
+		const now = performance.now();
 
-    // Create an initial state for a new character.
-    if (!state) {
+		let state = this.animationStates[key];
 
-        const direction = character.movement?.direction || "down";
+		const directions = ["down", "up", "right", "left"];
 
-        state = {
-            x: character.x,
-            y: character.y,
+		// READ THE AUTHORITATIVE FACING DIRECTION.
+		let direction = character.movement?.direction || "down";
 
-            renderX: character.x,
-            renderY: character.y,
+		if (!directions.includes(direction)) {
+			direction = state?.direction || "down";
+		}
 
-            startX: character.x,
-            startY: character.y,
+		// CREATE INITIAL MOVEMENT STATE.
+		if (!state) {
 
-            targetX: character.x,
-            targetY: character.y,
+			state = {
+				x: character.x,
+				y: character.y,
 
-            moveStart: 0,
-            moveDuration: 160,
+				renderX: character.x,
+				renderY: character.y,
 
-            row: directionRows[direction] ?? 0,
-            frame: 0,
-            walking: false,
-            lastFrameTime: 0
-        };
+				startX: character.x,
+				startY: character.y,
 
-        this.animationStates[key] = state;
+				targetX: character.x,
+				targetY: character.y,
 
-        return state;
-    }
+				moveStart: 0,
+				moveDuration: 160,
 
-    const now = performance.now();
+				direction,
+				walking: false,
+				animationName: null
+			};
 
-    // Update the current visual position if already moving.
-    if (state.walking) {
+			this.animationStates[key] = state;
+		}
 
-        const progress = Math.min(
-            1,
-            (now - state.moveStart) / state.moveDuration
-        );
+		// UPDATE VISUAL MOVEMENT POSITION.
+		if (state.walking) {
 
-        state.renderX =
-            state.startX + (state.targetX - state.startX) * progress;
+			const progress = Math.min(
+				1,
+				(now - state.moveStart) / state.moveDuration
+			);
 
-        state.renderY =
-            state.startY + (state.targetY - state.startY) * progress;
+			state.renderX =
+				state.startX + (state.targetX - state.startX) * progress;
 
-        if (progress >= 1) {
+			state.renderY =
+				state.startY + (state.targetY - state.startY) * progress;
 
-            state.walking = false;
-            state.frame = 0;
+			if (progress >= 1) {
 
-            state.renderX = state.targetX;
-            state.renderY = state.targetY;
+				state.walking = false;
 
-        }
-    }
+				state.renderX = state.targetX;
+				state.renderY = state.targetY;
+			}
+		}
 
-    // Read the authoritative facing direction.
-    const direction = character.movement?.direction;
+		state.direction = direction;
 
-    if (directionRows[direction] !== undefined) {
-        state.row = directionRows[direction];
-    }
+		// DETECT A NEW MOVEMENT COMMAND.
+		const dx = character.x - state.x;
+		const dy = character.y - state.y;
 
-    // Detect a new movement command.
-    const dx = character.x - state.x;
-    const dy = character.y - state.y;
+		if (dx !== 0 || dy !== 0) {
 
-    if (dx !== 0 || dy !== 0) {
+			state.startX = state.renderX;
+			state.startY = state.renderY;
 
-        // Start from the current visual position.
-        state.startX = state.renderX;
-        state.startY = state.renderY;
+			state.targetX = character.x;
+			state.targetY = character.y;
 
-        state.targetX = character.x;
-        state.targetY = character.y;
+			state.moveStart = now;
+			state.walking = true;
 
-        state.moveStart = now;
-        state.walking = true;
-        state.frame = 1;
-        state.lastFrameTime = now;
+			state.x = character.x;
+			state.y = character.y;
+		}
 
-        // Remember the new logical position.
-        state.x = character.x;
-        state.y = character.y;
+		// SELECT THE APPROPRIATE ANIMATION.
+		const animationName = state.walking
+			? `walk_${state.direction}`
+			: `idle_${state.direction}`;
 
-    }
+		if (state.animationName !== animationName) {
 
-    // Advance the walking animation.
-    if (state.walking) {
+			const sprite = spriteManager.getDefinition("player");
 
-        if (now - state.lastFrameTime >= 50) {
+			if (sprite && spriteAnimator.play(
+				key,
+				sprite,
+				animationName,
+				now
+			)) {
+				state.animationName = animationName;
+			}
+		}
 
-            state.frame++;
-
-            if (state.frame > 3) {
-                state.frame = 1;
-            }
-
-            state.lastFrameTime = now;
-
-        }
-    }
-
-    return state;
-
-},
+		return state;
+	},
 
 // FIND THE ENTITY UNDER A CANVAS POSITION
 getEntityAt(canvasX, canvasY) {
@@ -330,58 +323,55 @@ handleCanvasClick(event) {
 // DRAW A CHARACTER SPRITE
 drawCharacter(character, tileSize) {
 
-	if (!this.spriteLoaded) {
+	const state = this.updateCharacterAnimation(character);
+
+	const key = typeof character.id === "string" &&
+		character.id.includes(":")
+		? character.id
+		: `player:${character.id}`;
+
+	const frame = spriteAnimator.getFrame(key);
+
+	if (!frame) {
 		return;
 	}
 
-	const state = this.updateCharacterAnimation(character);
-
-	const frameWidth = 32;
-	const frameHeight = 64;
-
-	const frame = Math.max(0, Math.min(3, state.frame));
-	const row = Math.max(0, Math.min(3, state.row));
-
-	const sourceX = frame * frameWidth;
-	const sourceY = row * frameHeight;
-
 	const playerX = state.renderX * tileSize;
 
-	const playerY =	state.renderY * tileSize + tileSize - frameHeight;
+	const playerY =
+		state.renderY * tileSize + tileSize - frame.height;
+
 	this.context.drawImage(
-		this.spriteSheet,
-		sourceX,
-		sourceY,
-		frameWidth,
-		frameHeight,
+		frame.image,
+		frame.x,
+		frame.y,
+		frame.width,
+		frame.height,
 		playerX,
 		playerY,
-		frameWidth,
-		frameHeight
+		frame.width,
+		frame.height
 	);
-
 },
 
 
-
-// DRAW A BASIC NPC
+// DRAW AN NPC
 drawNPC(entity, tileSize) {
 
-    const ctx = this.context;
+	// DRAW THE NPC USING THE SHARED SPRITE ANIMATOR.
+	this.drawCharacter(entity, tileSize);
 
-    const centerX = entity.x * tileSize + tileSize / 2;
-    const centerY = entity.y * tileSize + tileSize / 2;
+	const state = this.updateCharacterAnimation(entity);
 
-    // Temporary NPC appearance.
-    ctx.fillStyle = "#d6a64f";
-    ctx.fillRect(
-        centerX - 9,
-        centerY - 12,
-        18,
-        22
-    );
+	const centerX =
+		state.renderX * tileSize + tileSize / 2;
 
-	// NPC name.
+	const spriteTop =
+		state.renderY * tileSize + tileSize - 64;
+
+	const ctx = this.context;
+
+	// NPC NAME.
 	if (typeof entity.name === "string" && entity.name.length > 0) {
 
 		ctx.font = "10px sans-serif";
@@ -389,13 +379,13 @@ drawNPC(entity, tileSize) {
 		ctx.textBaseline = "bottom";
 
 		ctx.fillStyle = "#000000";
-		ctx.fillText(entity.name, centerX + 1, centerY - 13);
+		ctx.fillText(entity.name, centerX + 1, spriteTop - 2);
 
 		ctx.fillStyle = "#ffffff";
-		ctx.fillText(entity.name, centerX, centerY - 14);
+		ctx.fillText(entity.name, centerX, spriteTop - 3);
 	}
 
-	// NPC public AI state.
+	// NPC PUBLIC AI STATE.
 	if (typeof entity.state === "string" && entity.state.length > 0) {
 
 		ctx.font = "9px sans-serif";
@@ -403,14 +393,13 @@ drawNPC(entity, tileSize) {
 		ctx.textBaseline = "bottom";
 
 		ctx.fillStyle = "#000000";
-		ctx.fillText(entity.state, centerX + 1, centerY - 2);
+		ctx.fillText(entity.state, centerX + 1, spriteTop - 13);
 
 		ctx.fillStyle = "#d8d8d8";
-		ctx.fillText(entity.state, centerX, centerY - 3);
+		ctx.fillText(entity.state, centerX, spriteTop - 14);
 	}
-	
-	
 },
+
 
 // DRAW A PLAYER ENTITY
 drawPlayerEntity(entity, tileSize) {

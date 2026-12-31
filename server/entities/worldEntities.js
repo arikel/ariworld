@@ -18,7 +18,13 @@ const worldEntities = [
                 x: 7,
                 y: 6
             },
-
+			
+			workplace: {
+				mapId: "start",
+				x: 9,
+				y: 4
+			},
+			
             awarenessRadius: 20,
 
             senses: {

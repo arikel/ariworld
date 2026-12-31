@@ -1488,56 +1488,174 @@ function updateNPCInvestigation(npcId) {
 	return true;
 }
 
-// APPLY A SCHEDULED STATE TO ONE NPC
+
+// APPLY A SCHEDULED ACTIVITY TO ONE NPC
 function applyScheduledState(npcId, role, hour) {
 
-    const brain = npcBrains.get(npcId);
+	const brain = npcBrains.get(npcId);
 
-    if (!brain) {
-        return false;
-    }
-    
+	if (!brain) {
+		return false;
+	}
+
 	// Do not interrupt an active sound investigation.
 	if (brain.investigation) {
 		return false;
 	}
-	
-    const scheduledState = npcRoutines.getScheduledState(
-        role,
-        hour
-    );
 
-    if (!scheduledState || brain.state === scheduledState) {
-        return false;
-    }
+	const activity = npcRoutines.getScheduledActivity(
+		role,
+		hour
+	);
 
-    // Return the NPC to idle before starting its new activity.
-    if (brain.state === "wandering") {
-        transitionNPC(npcId, "stop", false);
-    }
+	if (!activity) {
+		return false;
+	}
+
+	// Find the NPC in the world.
+	let npc = null;
+
+	for (const mapId of worldManager.getMapIds()) {
+
+		npc = worldManager.getEntity(npcId, mapId);
+
+		if (npc) break;
+	}
+
+	if (!npc) {
+		return false;
+	}
+
+	// Do not interrupt unrelated goals.
+	if (brain.goal && !brain.goal.routineActivity) {
+		return false;
+	}
+
+	// The current activity is already underway.
+	if (brain.activity === activity) {
+
+		// The NPC has completed its journey to work.
+		if (
+			activity === "work" &&
+			brain.state === "travelling" &&
+			!brain.goal
+		) {
+			return transitionNPC(npcId, "start_working");
+		}
+
+		return false;
+	}
+
+	// Clear an existing routine goal without resuming
+	// any suspended goals.
+	if (brain.goal && brain.goal.routineActivity) {
+
+		npcStateMachine.clearGoal(brain);
+
+		worldManager.updateEntity(
+			npcId,
+			npc.mapId,
+			{
+				movement: {
+					moving: false
+				}
+			}
+		);
+	}
+
+	// Return to idle before starting another activity.
+	if (brain.state === "wandering") {
+		transitionNPC(npcId, "stop", false);
+	}
 	else if (brain.state === "working") {
 		transitionNPC(npcId, "finish_working", false);
-    }
+	}
 	else if (brain.state === "resting") {
 		transitionNPC(npcId, "wake_up", false);
-    }
+	}
+	else if (brain.state === "travelling") {
+		transitionNPC(npcId, "arrived", false);
+	}
 
-    // Start the scheduled activity.
-    const events = {
-        wandering: "start_wandering",
-        working: "start_working",
-        resting: "start_resting"
-    };
+	// WANDERING
+	if (activity === "wander") {
 
-    const event = events[scheduledState];
+		const started = transitionNPC(
+			npcId,
+			"start_wandering"
+		);
 
-    if (!event) {
-        return false;
-    }
+		if (started) {
+			brain.activity = activity;
+		}
 
-    return transitionNPC(npcId, event);
+		return started;
+	}
+
+	// RESTING
+	if (activity === "rest") {
+
+		const started = transitionNPC(
+			npcId,
+			"start_resting"
+		);
+
+		if (started) {
+			brain.activity = activity;
+		}
+
+		return started;
+	}
+
+	// WORKING
+	if (activity === "work") {
+
+		const workplace = npc.data.workplace;
+
+		if (!workplace) {
+			return false;
+		}
+
+		// Already at the workplace.
+		if (
+			npc.mapId === workplace.mapId &&
+			npc.x === workplace.x &&
+			npc.y === workplace.y
+		) {
+
+			const started = transitionNPC(
+				npcId,
+				"start_working"
+			);
+
+			if (started) {
+				brain.activity = activity;
+			}
+
+			return started;
+		}
+
+		// Travel to the workplace.
+		const assigned = assignGoal(npcId, {
+			type: "go_to_location",
+			target: {
+				mapId: workplace.mapId,
+				x: workplace.x,
+				y: workplace.y
+			},
+			routineActivity: activity,
+			priority: 1
+		});
+
+		if (assigned) {
+			brain.activity = activity;
+		}
+
+		return assigned;
+	}
+
+	return false;
 }
-
 
 // UPDATE NPC ROUTINES WHEN THE WORLD HOUR CHANGES
 function updateRoutines(time) {
