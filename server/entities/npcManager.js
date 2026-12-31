@@ -27,6 +27,12 @@ const npcTimers = new Map();
 // Each NPC has its own private AI brain.
 const npcBrains = new Map();
 
+// CALLBACK FOR PUBLIC NPC STATE CHANGES.
+let onStateChangedCallback = null;
+
+// NPCs currently paused by player conversations.
+const conversationPausedNPCs = new Set();
+
 // EACH NPC HAS ITS OWN MESSAGE LISTENER.
 const npcMessageListeners = new Map();
 
@@ -37,6 +43,49 @@ const directions = [
     { name: "left",  dx: -1, dy: 0 },
     { name: "right", dx: 1,  dy: 0 }
 ];
+
+// TRANSITION AN NPC AND ANNOUNCE PUBLIC STATE CHANGES.
+function transitionNPC(npcId, event, notify = true) {
+
+	const brain = npcBrains.get(npcId);
+
+	if (!brain) {
+		return false;
+	}
+
+	const previousState = brain.state;
+
+	const transitioned = npcStateMachine.transition(
+		brain,
+		event
+	);
+
+	if (!transitioned) {
+		return false;
+	}
+
+	if (notify && previousState !== brain.state && onStateChangedCallback) {
+
+		for (const mapId of worldManager.getMapIds()) {
+
+			const npc = worldManager.getEntity(npcId, mapId);
+
+			if (npc) {
+
+				onStateChangedCallback({
+					id: npc.id,
+					name: npc.name,
+					mapId: npc.mapId,
+					state: brain.state
+				});
+
+				break;
+			}
+		}
+	}
+
+	return true;
+}
 
 // FIND A RANDOM VALID NEIGHBOURING TILE
 function chooseRandomMove(npc) {
@@ -101,10 +150,10 @@ function assignGoal(npcId, goal) {
     // Begin travelling if not already travelling.
     if (brain.state !== "travelling") {
 
-        const started = npcStateMachine.transition(
-            brain,
-            "start_travelling"
-        );
+        const started = transitionNPC(
+			npcId,
+			"start_travelling"
+		);
 
         if (!started) return false;
     }
@@ -184,7 +233,7 @@ function cancelGoal(npcId, mapId, goalId) {
 
     } else {
 
-        npcStateMachine.transition(brain, "arrived");
+        transitionNPC(npcId, "arrived");
     }
 
     console.log(`NPC ${npcId} has no remaining goals.`);
@@ -314,8 +363,8 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
 		if (completedGoal && completedGoal.sourceSoundId) {
 
 			// Start the investigation activity.
-			const started = npcStateMachine.transition(
-				brain,
+			const started = transitionNPC(
+				npcId,
 				"start_working"
 			);
 
@@ -360,8 +409,8 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
 			completedGoal &&
 			completedGoal.target?.sightingId
 		) {
-			const started = npcStateMachine.transition(
-				brain,
+			const started = transitionNPC(
+				npcId,
 				"start_working"
 			);
 
@@ -425,11 +474,14 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
 					}
 	
 					brain.awareness.interactions.push(interaction);
-	
+
 					console.log(
 						`NPC ${npcId} initiated an interaction with ${target.name}.`
 					);
-	
+
+					transitionNPC(npcId, "start_wandering");
+
+					
 					return "interacting";
 				}
 			}
@@ -464,7 +516,7 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
 
         } else {
 
-            npcStateMachine.transition(brain, "arrived");
+            transitionNPC(npcId, "arrived");
         }
 
         // Stop walking only if no new goal was assigned.
@@ -597,7 +649,7 @@ function updateNPC(npcId, mapId, onUpdated) {
     }
 
     const move = chooseRandomMove(npc);
-
+	
 	if (!move) {
 
 		const stopped = worldManager.updateEntity(
@@ -609,15 +661,6 @@ function updateNPC(npcId, mapId, onUpdated) {
 				}
 			}
 		);
-
-		if (stopped && onUpdated) {
-
-			const updatedNPC = worldManager.getEntity(npcId, mapId);
-
-			if (updatedNPC) {
-				onUpdated(updatedNPC);
-			}
-		}
 
 		return false;
 	}
@@ -699,46 +742,108 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 		// UPDATE THIS NPC'S AWARENESS OF NEARBY ENTITIES.
 		npcAwareness.updateAwareness(npcId, mapId);
 		
-		// PAUSE MOVEMENT DURING AN ACTIVE CONVERSATION.
+		// CHECK FOR AN ACTIVE PLAYER CONVERSATION.
 		const interactions = npcInteraction.getEntityInteractions(npcId);
 
-		const talking = interactions.some(interaction =>
+		const talking = interactions.find(interaction =>
 			interaction.npcId === npcId &&
 			interaction.status === "active" &&
 			interaction.conversation.started
 		);
 
 		if (talking) {
+			// REMEMBER THAT THIS NPC IS PAUSED BY A CONVERSATION.
+			conversationPausedNPCs.add(npcId);
 
-			// STOP THE NPC'S WALKING ANIMATION.
-			if (npc.movement?.moving) {
+			// CHECK FOR 30 SECONDS OF PLAYER INACTIVITY.
+			const lastMessageAt = talking.conversation.lastMessageAt;
 
-				const stopped = worldManager.updateEntity(
-					npcId,
-					mapId,
-					{
-						movement: {
-							moving: false
-						}
-					}
+			if (
+				lastMessageAt &&
+				Date.now() - lastMessageAt >= 30000
+			) {
+				// CANCEL THE INACTIVE CONVERSATION.
+				npcInteraction.cancelInteraction(talking.id);
+
+				// FIND THE PLAYER WHO WAS TALKING TO THIS NPC.
+				const player = worldManager.getEntity(
+					talking.targetId,
+					talking.mapId
 				);
 
-				if (stopped && onUpdated) {
-					onUpdated(npc);
+				const connection = player?.data?.connection;
+
+				// NOTIFY THE PLAYER THAT THE CONVERSATION HAS ENDED.
+				if (connection && connection.readyState === 1) {
+					connection.send(JSON.stringify({
+						type: "conversation_ended",
+						interactionId: talking.id,
+						npcId: talking.npcId,
+						npcName: talking.npcName,
+						reason: "timeout",
+						message: "This conversation has ended because you were inactive."
+					}));
+				}
+
+				// ALLOW NORMAL NPC BEHAVIOUR TO RESUME BELOW.
+
+			} else {
+
+				// STOP THE NPC'S WALKING ANIMATION.
+				if (npc.movement?.moving) {
+
+					const stopped = worldManager.updateEntity(
+						npcId,
+						mapId,
+						{
+							movement: {
+								moving: false
+							}
+						}
+					);
+
+					if (stopped && onUpdated) {
+						onUpdated(npc);
+					}
+				}
+
+				// KEEP THE NPC'S BRAIN ACTIVE WITHOUT MOVING.
+				scheduleNPC(
+					npcId,
+					mapId,
+					onUpdated,
+					NPC_MOVE_INTERVAL
+				);
+
+				return;
+			}
+		}
+
+		// RESTORE THE NPC'S DAILY ROUTINE AFTER A CONVERSATION.
+		if (
+			conversationPausedNPCs.has(npcId) &&
+			(!talking || talking.status !== "active")
+		) {
+			conversationPausedNPCs.delete(npcId);
+
+			const brain = npcBrains.get(npcId);
+
+			// Do not interrupt an existing goal or investigation.
+			if (brain && !brain.goal && !brain.investigation) {
+				const role = npc.data.role;
+
+				if (role) {
+					const currentTime = worldClock.getTime();
+
+					applyScheduledState(
+						npcId,
+						role,
+						currentTime.hour
+					);
 				}
 			}
-
-			// KEEP THE NPC'S BRAIN ACTIVE WITHOUT MOVING.
-			scheduleNPC(
-				npcId,
-				mapId,
-				onUpdated,
-				NPC_MOVE_INTERVAL
-			);
-
-			return;
 		}
-		
+
         // UPDATE ANY ACTIVE SOUND INVESTIGATION.
 		if (updateNPCInvestigation(npcId)) {
 			scheduleNPC(npcId, mapId, onUpdated, NPC_MOVE_INTERVAL);
@@ -746,6 +851,8 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 		}
         // Evaluate this NPC's current goal.
 		const goalResult = updateNPCGoal(npcId, mapId, onUpdated);
+		
+		const brain = npcBrains.get(npcId);
 
 		// Reconsider pending decisions whenever the NPC is available.
 		if (goalResult === "no_goal") {
@@ -1168,7 +1275,9 @@ function initializeNPCBrain(npc) {
 
 
 // START AUTONOMOUS NPC MOVEMENT
-function start(onUpdated) {
+function start(onUpdated, onStateChanged) {
+
+	onStateChangedCallback = onStateChanged || null;
 
     stop();
     
@@ -1222,15 +1331,10 @@ function start(onUpdated) {
     }
 }
 
-// Send an event to an NPC's individual state machine.
+// SEND AN EVENT TO AN NPC'S INDIVIDUAL STATE MACHINE.
 function sendEvent(npcId, event) {
-    const brain = npcBrains.get(npcId);
 
-    if (!brain) {
-        return false;
-    }
-
-    return npcStateMachine.transition(brain, event);
+	return transitionNPC(npcId, event);
 }
 
 // UPDATE ONE NPC'S INVESTIGATION
@@ -1353,7 +1457,7 @@ function updateNPCInvestigation(npcId) {
 	// Resume an interrupted goal if one exists.
 	if (npcStateMachine.resumeGoal(brain)) {
 		// Resume travelling toward the interrupted goal.
-		npcStateMachine.transition(brain, "start_travelling");
+		transitionNPC(npcId, "start_travelling");
 
 		console.log(
 			`NPC ${npcId} resumed goal:`,
@@ -1378,7 +1482,7 @@ function updateNPCInvestigation(npcId) {
 
 	} else {
 
-		npcStateMachine.transition(brain, "finish_working");
+		transitionNPC(npcId, "finish_working");
 	}
 
 	return true;
@@ -1409,13 +1513,13 @@ function applyScheduledState(npcId, role, hour) {
 
     // Return the NPC to idle before starting its new activity.
     if (brain.state === "wandering") {
-        npcStateMachine.transition(brain, "stop");
+        transitionNPC(npcId, "stop", false);
     }
-    else if (brain.state === "working") {
-        npcStateMachine.transition(brain, "finish_working");
+	else if (brain.state === "working") {
+		transitionNPC(npcId, "finish_working", false);
     }
-    else if (brain.state === "resting") {
-        npcStateMachine.transition(brain, "wake_up");
+	else if (brain.state === "resting") {
+		transitionNPC(npcId, "wake_up", false);
     }
 
     // Start the scheduled activity.
@@ -1431,7 +1535,7 @@ function applyScheduledState(npcId, role, hour) {
         return false;
     }
 
-    return npcStateMachine.transition(brain, event);
+    return transitionNPC(npcId, event);
 }
 
 
@@ -1451,6 +1555,19 @@ function updateRoutines(time) {
             const role = entity.data.role;
 
             if (!role) {
+                continue;
+            }
+
+            // DO NOT CHANGE THE ROUTINE DURING A CONVERSATION.
+            const interactions = npcInteraction.getEntityInteractions(entity.id);
+
+            const talking = interactions.some(interaction =>
+                interaction.npcId === entity.id &&
+                interaction.status === "active" &&
+                interaction.conversation.started
+            );
+
+            if (talking) {
                 continue;
             }
 
@@ -1542,6 +1659,16 @@ function getBrain(npcId) {
     return npcBrains.get(npcId) || null;
 }
 
+
+// GET THE PUBLIC AI STATE OF ONE NPC.
+function getPublicState(npcId) {
+
+	const brain = npcBrains.get(npcId);
+
+	return brain ? brain.state : null;
+}
+
+
 // COMPLETE ONE NPC INTERACTION.
 function completeNPCInteraction(interactionId) {
 
@@ -1583,6 +1710,7 @@ module.exports = {
     updateNPCGoal,
     cancelGoal,
     getBrain,
+    getPublicState,
     moveNPCAlongPath,
     scheduleNPC,
     handleNPCSound,

@@ -17,11 +17,37 @@ worldClock.start();
 
 
 
-// START AUTONOMOUS NPC MOVEMENT
-npcManager.start(announceEntityUpdated);
 
 const wss = new WebSocket.Server({ port: 3000 });
 console.log("Game server listening on port 3000");
+
+
+// START AUTONOMOUS NPC MOVEMENT
+npcManager.start(
+	announceEntityUpdated,
+	announceNPCStateChanged
+);
+
+
+// BROADCAST THE WORLD CLOCK TO ALL CONNECTED CLIENTS.
+setInterval(() => {
+
+	const time = worldClock.getTime();
+
+	const packet = JSON.stringify({
+		type: "world_clock_update",
+		time: time
+	});
+
+	wss.clients.forEach(client => {
+
+		if (client.readyState === WebSocket.OPEN) {
+			client.send(packet);
+		}
+
+	});
+
+}, 1000);
 
 // BROADCAST A MESSAGE TO PLAYERS ON A MAP
 function broadcastToMap(mapId, message, excludeConnection = null) {
@@ -57,6 +83,17 @@ function announceEntityUpdated(entity) {
         type: "entity_updated",
         entity: entityFactory.toClientEntity(entity)
     });
+}
+
+// ANNOUNCE AN NPC'S PUBLIC AI STATE CHANGE.
+function announceNPCStateChanged(npc) {
+
+	broadcastToMap(npc.mapId, {
+		type: "npc_state_update",
+		npcId: npc.id,
+		name: npc.name,
+		state: npc.state
+	});
 }
 
 // ANNOUNCE ENTITY REMOVAL
@@ -433,10 +470,22 @@ wss.on("connection", (ws) => {
 				// ANNOUNCE THE NEW PLAYER ENTITY
 				announceEntityAdded(playerEntity);
 				
-				// GET ALL CLIENT-SAFE ENTITIES ON THIS MAP
+				// GET ALL CLIENT-SAFE ENTITIES ON THIS MAP.
 				const mapEntities = worldManager.getClientMapEntities(
 					character.map_id
-				);
+				).map(entity => {
+
+					if (entity.type === "npc") {
+
+						return {
+							...entity,
+							state: npcManager.getPublicState(entity.id)
+						};
+					}
+
+					return entity;
+				});
+				
 				// Keep the existing player connection tracking for now.
 				worldManager.addPlayer(character.map_id, ws);
 				// FIND OTHER PLAYERS ALREADY ON THIS MAP
@@ -835,7 +884,17 @@ if (message.dx !== 0 && message.dy !== 0) {
 				x: targetX,
 				y: targetY,
 				otherCharacters: otherCharacters,
-				mapEntities: worldManager.getClientMapEntities(transition.targetMap)
+				mapEntities: worldManager.getClientMapEntities(
+					transition.targetMap
+					).map(entity => {
+						if (entity.type === "npc") {
+							return {
+								...entity,
+								state: npcManager.getPublicState(entity.id)
+							};
+						}
+					return entity;
+				})
 			}));
 
 			console.log(
@@ -903,8 +962,25 @@ if (message.dx !== 0 && message.dy !== 0) {
 			);
 
 			for (const interaction of interactions) {
-				if (interaction.status === "active") {
-					npcInteraction.validateInteraction(interaction.id);
+				if (interaction.status !== "active") {
+					continue;
+				}
+
+				// VALIDATE THE DISTANCE BETWEEN THE PARTICIPANTS.
+				const stillValid = npcInteraction.validateInteraction(
+					interaction.id
+				);
+
+				// NOTIFY THE PLAYER IF THE CONVERSATION WAS CANCELLED.
+				if (!stillValid) {
+					ws.send(JSON.stringify({
+						type: "conversation_ended",
+						interactionId: interaction.id,
+						npcId: interaction.npcId,
+						npcName: interaction.npcName,
+						reason: "walked_away",
+						message: `You moved too far away from ${interaction.npcName}.`
+					}));
 				}
 			}
 		}

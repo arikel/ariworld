@@ -57,14 +57,21 @@ function initiateInteraction(npc, target) {
 		return null;
 	}
 
-	// REUSE AN EXISTING ACTIVE INTERACTION.
+	// CHECK WHETHER THIS NPC IS ALREADY IN A CONVERSATION.
 	for (const interaction of activeInteractions.values()) {
+
 		if (
 			interaction.npcId === npc.id &&
-			interaction.targetId === target.id &&
 			interaction.status === "active"
 		) {
-			return interaction;
+
+			// REUSE THE INTERACTION FOR THE SAME PLAYER.
+			if (interaction.targetId === target.id) {
+				return interaction;
+			}
+
+			// THIS NPC IS BUSY WITH ANOTHER PLAYER.
+			return null;
 		}
 	}
 
@@ -83,7 +90,7 @@ function initiateInteraction(npc, target) {
 		conversation: {
 			messages: [],
 			started: false,
-			lastMessageAt: null
+			lastMessageAt: Date.now()
 		}
 	};
 
@@ -249,7 +256,11 @@ function addConversationMessage(interactionId, speakerId, speakerName, text) {
 
 	interaction.conversation.messages.push(message);
 	interaction.conversation.started = true;
-	interaction.conversation.lastMessageAt = message.timestamp;
+
+	// ONLY PLAYER MESSAGES RESET THE INACTIVITY TIMER.
+	if (speakerId === interaction.targetId) {
+		interaction.conversation.lastMessageAt = message.timestamp;
+	}
 
 	return message;
 }

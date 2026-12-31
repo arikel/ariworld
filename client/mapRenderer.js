@@ -381,19 +381,35 @@ drawNPC(entity, tileSize) {
         22
     );
 
-    // NPC name.
-    if (typeof entity.name === "string" && entity.name.length > 0) {
+	// NPC name.
+	if (typeof entity.name === "string" && entity.name.length > 0) {
 
-        ctx.font = "10px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "bottom";
+		ctx.font = "10px sans-serif";
+		ctx.textAlign = "center";
+		ctx.textBaseline = "bottom";
 
-        ctx.fillStyle = "#000000";
-        ctx.fillText(entity.name, centerX + 1, centerY - 13);
+		ctx.fillStyle = "#000000";
+		ctx.fillText(entity.name, centerX + 1, centerY - 13);
 
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(entity.name, centerX, centerY - 14);
-    }
+		ctx.fillStyle = "#ffffff";
+		ctx.fillText(entity.name, centerX, centerY - 14);
+	}
+
+	// NPC public AI state.
+	if (typeof entity.state === "string" && entity.state.length > 0) {
+
+		ctx.font = "9px sans-serif";
+		ctx.textAlign = "center";
+		ctx.textBaseline = "bottom";
+
+		ctx.fillStyle = "#000000";
+		ctx.fillText(entity.state, centerX + 1, centerY - 2);
+
+		ctx.fillStyle = "#d8d8d8";
+		ctx.fillText(entity.state, centerX, centerY - 3);
+	}
+	
+	
 },
 
 // DRAW A PLAYER ENTITY

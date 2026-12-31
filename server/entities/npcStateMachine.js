@@ -60,7 +60,10 @@ function createBrain(initialState = "idle") {
 		// The currently active goal.
 		goal: null,
 		goalStartedAt: null,
-
+		
+		// The currently scheduled or active routine activity.
+		activity: null,
+		
 		// The most recently completed or replaced goal.
 		previousGoal: null,
 

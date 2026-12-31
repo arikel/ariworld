@@ -38,6 +38,7 @@ const characterList = document.getElementById("characterList");
 const characterNameInput = document.getElementById("characterName");
 const gameCharacterName = document.getElementById("gameCharacterName");
 const gameCharacterInfo = document.getElementById("gameCharacterInfo");
+const worldClockInfo = document.getElementById("worldClockInfo");
 const returnToCharactersButton = document.getElementById("returnToCharactersButton");
 
 const chatForm = document.getElementById("chatForm");
@@ -142,6 +143,23 @@ function sendMessage(data) {
 function handleMessage(response) {
 
     switch (response.type) {
+		
+		case "world_clock_update":
+
+			if (response.time) {
+
+				const { day, hour, minute } = response.time;
+
+				const formattedHour = String(hour).padStart(2, "0");
+				const formattedMinute = String(minute).padStart(2, "0");
+
+				worldClockInfo.textContent =
+					"World Time: Day " + day +
+					" - " + formattedHour + ":" + formattedMinute;
+			}
+
+			break;
+		
 		case "entity_added":
 
             if (response.entity) {
@@ -177,7 +195,16 @@ function handleMessage(response) {
 				);
 
 				if (existingIndex !== -1) {
-					mapEntities[existingIndex] = response.entity;
+
+					const existingEntity = mapEntities[existingIndex];
+
+					mapEntities[existingIndex] = {
+						...response.entity,
+						...(existingEntity.type === "npc" && existingEntity.state
+							? { state: existingEntity.state }
+							: {})
+					};
+
 				} else {
 					mapEntities.push(response.entity);
 				}
@@ -189,6 +216,31 @@ function handleMessage(response) {
 						otherCharacters,
 						mapEntities
 					);
+				}
+			}
+
+			break;
+        
+        case "npc_state_update":
+
+			if (response.npcId && typeof response.state === "string") {
+
+				const npc = mapEntities.find(
+					entity => entity.id === response.npcId
+				);
+
+				if (npc && npc.type === "npc") {
+
+					npc.state = response.state;
+
+					if (currentMap && currentCharacter) {
+						mapRenderer.render(
+							currentMap,
+							currentCharacter,
+							otherCharacters,
+							mapEntities
+						);
+					}
 				}
 			}
 
@@ -323,7 +375,22 @@ function handleMessage(response) {
 
 			break;
 		}
-			
+		
+		case "conversation_ended": {
+
+			// FIND THE CORRESPONDING NPC CHAT TAB.
+			const npcChatId = `npc:${response.npcId}`;
+
+			// DISPLAY THE REASON THE CONVERSATION ENDED.
+			displayChatMessage(
+				response.npcName,
+				response.message,
+				npcChatId
+			);
+
+			break;
+		}
+		
 		case "private_chat_error":
 
 			showMessage(response.message);
