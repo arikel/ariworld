@@ -20,6 +20,16 @@ const npcEncounterMemory = require("./npcEncounterMemory");
 
 // NPC AI AND MOVEMENT TIMING
 
+// AMBIENT NPC SPEECH TIMING
+const NPC_SPEECH_MIN_INTERVAL = 15000;
+const NPC_SPEECH_MAX_INTERVAL = 30000;
+
+// EACH NPC HAS ITS OWN SPEECH COOLDOWN.
+const npcSpeechCooldowns = new Map();
+
+// CALLBACK FOR PUBLIC NPC AMBIENT SPEECH.
+let onAmbientSpeechCallback = null;
+
 // INTERVAL FOR HIGH-LEVEL AI PROCESSING.
 const NPC_AI_INTERVAL = 1200;
 
@@ -1472,11 +1482,10 @@ function initializeNPCBrain(npc) {
 
 
 // START AUTONOMOUS NPC MOVEMENT
-function start(onUpdated, onStateChanged) {
-
+function start(onUpdated, onStateChanged, onAmbientSpeech) {
 	onStateChangedCallback = onStateChanged || null;
-
-    stop();
+	onAmbientSpeechCallback = onAmbientSpeech || null;
+	stop();
     
     // Subscribe the NPC manager to world events.
 	worldEventManager.subscribe("village_under_attack", handleWorldEvent);

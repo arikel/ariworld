@@ -284,6 +284,22 @@ function handleMessage(response) {
 
 			break;
 		
+		case "npc_ambient_speech":
+
+			if (
+				typeof response.npcId === "string" &&
+				typeof response.npcName === "string" &&
+				typeof response.message === "string"
+			) {
+				displayChatMessage(
+					response.npcName,
+					response.message,
+					"local"
+				);
+			}
+
+			break;
+		
 		case "private_chat_message":
 
 			if (

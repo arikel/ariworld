@@ -25,7 +25,8 @@ console.log("Game server listening on port 3000");
 // START AUTONOMOUS NPC MOVEMENT
 npcManager.start(
 	announceEntityUpdated,
-	announceNPCStateChanged
+	announceNPCStateChanged,
+	announceNPCAmbientSpeech
 );
 
 
@@ -95,6 +96,30 @@ function announceNPCStateChanged(npc) {
 		state: npc.state
 	});
 }
+
+
+// ANNOUNCE AMBIENT SPEECH FROM AN NPC
+function announceNPCAmbientSpeech(npc, message) {
+
+	if (
+		!npc ||
+		npc.type !== "npc" ||
+		typeof message !== "string" ||
+		!message.trim()
+	) {
+		return false;
+	}
+
+	broadcastToMap(npc.mapId, {
+		type: "npc_ambient_speech",
+		npcId: npc.id,
+		npcName: npc.name,
+		message: message.trim()
+	});
+
+	return true;
+}
+
 
 // ANNOUNCE ENTITY REMOVAL
 function announceEntityRemoved(entityId, mapId) {
