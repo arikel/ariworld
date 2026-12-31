@@ -29,14 +29,17 @@ window.mapRenderer = {
 			return this.spriteLoadPromise;
 		}
 
-		this.spriteLoadPromise = spriteManager.loadDefinition(
-			"assets/sprites/player.json"
-		).then(sprite => {
+		this.spriteLoadPromise = Promise.all([
+			spriteManager.loadDefinition("assets/sprites/player.json"),
+			spriteManager.loadDefinition("assets/sprites/village_elder.json"),
+			spriteManager.loadDefinition("assets/sprites/village_guard.json"),
+			spriteManager.loadDefinition("assets/sprites/villager.json")
+		]).then(sprites => {
 
-			this.spriteSheet = sprite.image;
+			this.spriteSheet = sprites[0].image;
 			this.spriteLoaded = true;
 
-			console.log("Character sprites loaded.");
+			console.log("Character and NPC sprites loaded.");
 
 			if (currentMap && currentCharacter) {
 				this.render(
@@ -47,7 +50,7 @@ window.mapRenderer = {
 				);
 			}
 
-			return sprite;
+			return sprites[0];
 
 		}).catch(error => {
 
@@ -60,8 +63,6 @@ window.mapRenderer = {
 
 		return this.spriteLoadPromise;
 	},
-
-    
     
     // INITIALIZE CANVAS
     init() {
@@ -196,7 +197,9 @@ window.mapRenderer = {
 
 		if (state.animationName !== animationName) {
 
-			const sprite = spriteManager.getDefinition("player");
+			const sprite = spriteManager.getDefinition(
+				character.spriteId || "player"
+			);
 
 			if (sprite && spriteAnimator.play(
 				key,
@@ -246,22 +249,37 @@ getEntityAt(canvasX, canvasY) {
 
 		if (entity.type === "npc") {
 
-			const centerX = entity.x * tileSize + tileSize / 2;
-			const centerY = entity.y * tileSize + tileSize / 2;
+			const state = this.updateCharacterAnimation(entity);
+			const sprite = spriteManager.getDefinition(
+				entity.spriteId || "player"
+			);
 
-			left = centerX - 9;
-			top = centerY - 12;
-			width = 18;
-			height = 22;
+			if (!sprite) {
+				continue;
+			}
+
+			width = sprite.frameWidth;
+			height = sprite.frameHeight;
+
+			left = state.renderX * tileSize;
+			top = state.renderY * tileSize + tileSize - height;
 
 		} else if (entity.type === "player") {
 
 			const state = this.updateCharacterAnimation(entity);
+			const sprite = spriteManager.getDefinition(
+				entity.spriteId || "player"
+			);
+
+			if (!sprite) {
+				continue;
+			}
+
+			width = sprite.frameWidth;
+			height = sprite.frameHeight;
 
 			left = state.renderX * tileSize;
-			top = state.renderY * tileSize + tileSize - 64;
-			width = 32;
-			height = 64;
+			top = state.renderY * tileSize + tileSize - height;
 
 		} else {
 			continue;
@@ -379,10 +397,10 @@ drawNPC(entity, tileSize) {
 		ctx.textBaseline = "bottom";
 
 		ctx.fillStyle = "#000000";
-		ctx.fillText(entity.name, centerX + 1, spriteTop - 2);
+		ctx.fillText(entity.name, centerX + 1, spriteTop - 14);
 
 		ctx.fillStyle = "#ffffff";
-		ctx.fillText(entity.name, centerX, spriteTop - 3);
+		ctx.fillText(entity.name, centerX, spriteTop - 15);
 	}
 
 	// NPC PUBLIC AI STATE.
@@ -393,10 +411,10 @@ drawNPC(entity, tileSize) {
 		ctx.textBaseline = "bottom";
 
 		ctx.fillStyle = "#000000";
-		ctx.fillText(entity.state, centerX + 1, spriteTop - 13);
+		ctx.fillText(entity.state, centerX + 1, spriteTop - 2);
 
 		ctx.fillStyle = "#d8d8d8";
-		ctx.fillText(entity.state, centerX, spriteTop - 14);
+		ctx.fillText(entity.state, centerX, spriteTop - 3);
 	}
 },
 
@@ -467,9 +485,11 @@ drawSelectionHighlight(entity, tileSize) {
 
 	if (entity.type === "npc") {
 
-		centerX = entity.x * tileSize + tileSize / 2;
-		centerY = entity.y * tileSize + tileSize / 2;
-		radius = 16;
+		const state = this.updateCharacterAnimation(entity);
+
+		centerX = state.renderX * tileSize + tileSize / 2;
+		centerY = state.renderY * tileSize + tileSize / 2;
+		radius = 19;
 
 	} else if (entity.type === "player") {
 

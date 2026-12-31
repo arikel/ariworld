@@ -18,6 +18,7 @@ function createEntity(data) {
         id: String(data.id),
         type: data.type,
         name: data.name,
+        spriteId: data.spriteId || "player",
 
         mapId: data.mapId,
 
@@ -45,7 +46,8 @@ function createPlayerEntity(character, connection) {
     return createEntity({
         id: `player:${character.id}`,
         type: "player",
-        name: character.name,
+		name: character.name,
+		spriteId: "player",
 
         mapId: character.map_id,
 
@@ -70,7 +72,8 @@ function toClientEntity(entity) {
     return {
         id: entity.id,
         type: entity.type,
-        name: entity.name,
+		name: entity.name,
+		spriteId: entity.spriteId || "player",
         mapId: entity.mapId,
         x: entity.x,
         y: entity.y,
