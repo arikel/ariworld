@@ -309,7 +309,7 @@ function handleMessage(response) {
 				if (speaker) {
 					speaker.speechBubble = {
 						message: response.message.message,
-						expiresAt: Date.now() + 10000
+						expiresAt: Date.now() + 1000
 					};
 
 					// REDRAW THE MAP.
@@ -347,7 +347,7 @@ function handleMessage(response) {
 				if (npc) {
 					npc.speechBubble = {
 						message: response.message,
-						expiresAt: Date.now() + 10000
+						expiresAt: Date.now() + 3000
 					};
 
 					// REDRAW THE MAP TO SHOW THE NEW BUBBLE.

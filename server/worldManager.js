@@ -6,65 +6,126 @@ const worldEntities = require("./entities/worldEntities");
 // All maps currently loaded into the world.
 let maps = new Map();
 
+// All entities currently registered in the world.
+let entities = new Map();
+
+// VALIDATE A WORLD POSITION.
+function isValidWorldPosition(position, worldMaps) {
+
+	if (
+		!position ||
+		typeof position !== "object" ||
+		Array.isArray(position)
+	) {
+		return false;
+	}
+
+	if (
+		typeof position.mapId !== "string" ||
+		!position.mapId.trim() ||
+		!Number.isInteger(position.x) ||
+		!Number.isInteger(position.y)
+	) {
+		return false;
+	}
+
+	const mapState = worldMaps.get(position.mapId);
+
+	if (!mapState) {
+		return false;
+	}
+
+	const map = mapState.definition;
+
+	if (
+		position.x < 0 ||
+		position.y < 0 ||
+		position.x >= map.width ||
+		position.y >= map.height
+	) {
+		return false;
+	}
+
+	const tileId = map.tiles[position.y][position.x];
+	const tileType = map.tileTypes[String(tileId)];
+
+	return Boolean(tileType && tileType.walkable);
+}
+
+
 // LOAD THE WORLD
 function initialize() {
 
-    // Build the new world separately.
-    const newMaps = new Map();
+	// Build the new world separately.
+	const newMaps = new Map();
+	const newEntities = new Map();
+	const mapIds = mapManager.getMapIds();
 
-    const mapIds = mapManager.getMapIds();
+	// Load every available map.
+	for (const mapId of mapIds) {
 
-    // Load every available map.
-    for (const mapId of mapIds) {
+		const map = mapManager.getMap(mapId);
 
-        const map = mapManager.getMap(mapId);
+		newMaps.set(mapId, {
+			id: mapId,
+			definition: map,
 
-        newMaps.set(mapId, {
-            id: mapId,
-            definition: map,
+			// Runtime state, independent of the map JSON.
+			players: new Set(),
+			entities: new Map(),
 
-            // Runtime state, independent of the map JSON.
-            players: new Set(),
-            entities: new Map(),
+			lastUpdated: Date.now()
+		});
+	}
 
-            lastUpdated: Date.now()
-        });
-    }
+	// Verify that all map transitions lead to valid destinations.
+	for (const [mapId, mapState] of newMaps) {
 
-    // Verify that all map transitions lead to valid destinations.
-    for (const [mapId, mapState] of newMaps) {
+		for (const transition of mapState.definition.transitions || []) {
 
-        for (const transition of mapState.definition.transitions || []) {
+			if (
+				!transition ||
+				typeof transition !== "object" ||
+				Array.isArray(transition)
+			) {
+				throw new Error(
+					`Map "${mapId}" contains an invalid transition definition.`
+				);
+			}
 
-            const destination = newMaps.get(transition.targetMap);
+			const destination = newMaps.get(transition.targetMap);
 
-            if (!destination) {
-                throw new Error(
-                    `Map "${mapId}" has a transition to unknown map "${transition.targetMap}".`
-                );
-            }
+			if (!destination) {
+				throw new Error(
+					`Map "${mapId}" has a transition to unknown map "${transition.targetMap}".`
+				);
+			}
 
-            const targetMap = destination.definition;
+			const targetMap = destination.definition;
 
-            if (
-                transition.targetX >= targetMap.width ||
-                transition.targetY >= targetMap.height
-            ) {
-                throw new Error(
-                    `Map "${mapId}" has an invalid transition destination in "${transition.targetMap}".`
-                );
-            }
+			if (
+				!Number.isInteger(transition.targetX) ||
+				!Number.isInteger(transition.targetY) ||
+				transition.targetX < 0 ||
+				transition.targetY < 0 ||
+				transition.targetX >= targetMap.width ||
+				transition.targetY >= targetMap.height
+			) {
+				throw new Error(
+					`Map "${mapId}" has an invalid transition destination in "${transition.targetMap}".`
+				);
+			}
 
-            const tileId = targetMap.tiles[transition.targetY][transition.targetX];
-            const tileType = targetMap.tileTypes[String(tileId)];
+			const tileId = targetMap.tiles[transition.targetY][transition.targetX];
+			const tileType = targetMap.tileTypes[String(tileId)];
 
-            if (!tileType || !tileType.walkable) {
-                throw new Error(
-                    `Map "${mapId}" has a transition to a blocked tile in "${transition.targetMap}".`
-                );
-            }
-        }
-    }
+			if (!tileType || !tileType.walkable) {
+				throw new Error(
+					`Map "${mapId}" has a transition to a blocked tile in "${transition.targetMap}".`
+				);
+			}
+		}
+	}
 	
 	// LOAD STATIC WORLD ENTITIES
 	for (const definition of worldEntities) {
@@ -79,54 +140,107 @@ function initialize() {
 			);
 		}
 
-		if (mapState.entities.has(entity.id)) {
+		// VALIDATE ENTITY STARTING POSITION.
+		const map = mapState.definition;
+
+		if (
+			!Number.isInteger(entity.x) ||
+			!Number.isInteger(entity.y) ||
+			entity.x < 0 ||
+			entity.y < 0 ||
+			entity.x >= map.width ||
+			entity.y >= map.height
+		) {
+			throw new Error(
+				`Entity "${entity.id}" has an invalid starting position on map "${entity.mapId}".`
+			);
+		}
+
+		// ENSURE THE ENTITY STARTS ON A WALKABLE TILE.
+		const tileId = map.tiles[entity.y][entity.x];
+		const tileType = map.tileTypes[String(tileId)];
+
+		if (!tileType || !tileType.walkable) {
+			throw new Error(
+				`Entity "${entity.id}" starts on a blocked tile on map "${entity.mapId}".`
+			);
+		}
+		
+		// VALIDATE ENTITY DESTINATIONS.
+		if (
+			entity.data &&
+			typeof entity.data === "object" &&
+			!Array.isArray(entity.data)
+		) {
+	
+			for (const [key, value] of Object.entries(entity.data)) {
+
+				if (
+					value &&
+					typeof value === "object" &&
+					!Array.isArray(value) &&
+					"mapId" in value &&
+					"x" in value &&
+					"y" in value &&
+					!isValidWorldPosition(value, newMaps)
+				) {
+					throw new Error(
+						`Entity "${entity.id}" has an invalid "${key}" destination.`
+					);
+				}
+			}
+		}
+
+		// ENSURE ENTITY IDS ARE GLOBALLY UNIQUE.
+		if (newEntities.has(entity.id)) {
 			throw new Error(
 				`Duplicate entity ID "${entity.id}".`
 			);
 		}
 
 		mapState.entities.set(entity.id, entity);
+		newEntities.set(entity.id, entity);
 	}
 
-	// Activate the new world only after successful validation.
+	// ACTIVATE THE NEW WORLD AFTER SUCCESSFUL VALIDATION.
 	maps = newMaps;
-    console.log(`World initialized: ${maps.size} maps loaded.`);
+	entities = newEntities;
+	console.log(`World initialized: ${maps.size} maps loaded.`);
 
-    return maps.size;
+	return maps.size;
 }
 
 // ADD A PLAYER TO A MAP
 function addPlayer(mapId, playerConnection) {
 
-    const mapState = maps.get(mapId);
+	const mapState = maps.get(mapId);
 
-    if (!mapState || !playerConnection) {
-        return false;
-    }
+	if (!mapState || !playerConnection) {
+		return false;
+	}
 
-    if (mapState.players.has(playerConnection)) {
+	if (mapState.players.has(playerConnection)) {
 		return false;
 	}
 
 	mapState.players.add(playerConnection);
-    
+	
 	console.log(
 		`Player added to ${mapId}. Players on map: ${mapState.players.size}`
 	);
-    return true;
+	return true;
 }
 
 // REMOVE A PLAYER FROM A MAP
 function removePlayer(mapId, playerConnection) {
 
-    const mapState = maps.get(mapId);
+	const mapState = maps.get(mapId);
 
-    if (!mapState || !playerConnection) {
-        return false;
-    }
+	if (!mapState || !playerConnection) {
+		return false;
+	}
 
-    //return mapState.players.delete(playerConnection);
-    const removed = mapState.players.delete(playerConnection);
+	const removed = mapState.players.delete(playerConnection);
 
 	if (removed) {
 		console.log(
@@ -140,251 +254,400 @@ function removePlayer(mapId, playerConnection) {
 // GET A MAP DEFINITION
 function getMap(mapId) {
 
-    const mapState = maps.get(mapId);
+	const mapState = maps.get(mapId);
 
-    return mapState ? mapState.definition : null;
+	return mapState ? mapState.definition : null;
 }
 
 // GET A MAP'S RUNTIME STATE
 function getMapState(mapId) {
-    return maps.get(mapId) || null;
+	return maps.get(mapId) || null;
 }
+
 
 // ADD AN ENTITY TO A MAP
 function addEntity(entity) {
 
-    if (!entity || !entity.id || !entity.mapId) {
-        return false;
-    }
+	if (
+		!entity ||
+		typeof entity.id !== "string" ||
+		!entity.id.trim() ||
+		typeof entity.mapId !== "string" ||
+		!entity.mapId.trim()
+	) {
+		return false;
+	}
 
-    const mapState = maps.get(entity.mapId);
+	const mapState = maps.get(entity.mapId);
 
-    if (!mapState) {
-        return false;
-    }
+	if (!mapState) {
+		return false;
+	}
 
-    if (mapState.entities.has(entity.id)) {
-        return false;
-    }
+	// PREVENT DUPLICATE ENTITY IDS ACROSS THE WORLD.
+	if (entities.has(entity.id)) {
+		return false;
+	}
 
-    mapState.entities.set(entity.id, entity);
+	// VALIDATE ENTITY COORDINATES.
+	if (!Number.isInteger(entity.x) || !Number.isInteger(entity.y)) {
+		return false;
+	}
 
-    console.log(
-        `Entity ${entity.id} added to ${entity.mapId}. Entities on map: ${mapState.entities.size}`
-    );
+	const map = mapState.definition;
 
-    return true;
+	if (
+		entity.x < 0 || entity.y < 0 ||
+		entity.x >= map.width || entity.y >= map.height
+	) {
+		return false;
+	}
+
+	// ENSURE THE ENTITY IS ON A WALKABLE TILE.
+	const tileId = map.tiles[entity.y][entity.x];
+	const tileType = map.tileTypes[String(tileId)];
+
+	if (!tileType || !tileType.walkable) {
+		return false;
+	}
+
+	// REGISTER THE SAME ENTITY OBJECT IN BOTH REGISTRIES.
+	mapState.entities.set(entity.id, entity);
+	entities.set(entity.id, entity);
+	mapState.lastUpdated = Date.now();
+		
+	console.log(
+		`Entity ${entity.id} added to ${entity.mapId}. Entities on map: ${mapState.entities.size}`
+	);
+
+	return true;
 }
 
 // REMOVE AN ENTITY FROM A MAP
 function removeEntity(entityId, mapId) {
 
-    const mapState = maps.get(mapId);
+	const mapState = maps.get(mapId);
 
-    if (!mapState) {
-        return false;
-    }
+	if (!mapState) {
+		return false;
+	}
 
-    const removed = mapState.entities.delete(entityId);
+	const entity = mapState.entities.get(entityId);
 
-    if (removed) {
-        console.log(
-            `Entity ${entityId} removed from ${mapId}. Entities on map: ${mapState.entities.size}`
-        );
-    }
+	// VERIFY ENTITY OWNERSHIP AND REGISTRY CONSISTENCY.
+	if (
+		!entity ||
+		entity.mapId !== mapId ||
+		entities.get(entityId) !== entity
+	) {
+		return false;
+	}
 
-    return removed;
+	// REMOVE THE ENTITY FROM BOTH REGISTRIES.
+	mapState.entities.delete(entityId);
+	entities.delete(entityId);
+
+	mapState.lastUpdated = Date.now();
+
+	console.log(
+		`Entity ${entityId} removed from ${mapId}. Entities on map: ${mapState.entities.size}`
+	);
+
+	return true;
 }
+
+// TRANSFER AN ENTITY BETWEEN MAPS.
+function transferEntity(entityId, sourceMapId, targetMapId, x, y) {
+	
+	const sourceMap = maps.get(sourceMapId);
+	const targetMap = maps.get(targetMapId);
+
+	// VALIDATE BOTH MAPS AND ENSURE THIS IS A REAL MAP TRANSFER.
+	if (
+		!sourceMap ||
+		!targetMap ||
+		sourceMapId === targetMapId
+	) {
+		return false;
+	}
+
+	// FIND THE ENTITY IN ITS SOURCE MAP.
+	const entity = sourceMap.entities.get(entityId);
+
+	// VERIFY THAT BOTH ENTITY REGISTRIES ARE CONSISTENT.
+	if (
+		!entity ||
+		entity.mapId !== sourceMapId ||
+		entities.get(entityId) !== entity
+	) {
+		return false;
+	}
+
+	// VALIDATE DESTINATION COORDINATES.
+	if (!Number.isInteger(x) || !Number.isInteger(y)) {
+		return false;
+	}
+
+	const targetDefinition = targetMap.definition;
+
+	if (
+		x < 0 || y < 0 ||
+		x >= targetDefinition.width ||
+		y >= targetDefinition.height
+	) {
+		return false;
+	}
+
+	// ENSURE THE DESTINATION TILE IS WALKABLE.
+	const tileId = targetDefinition.tiles[y][x];
+	const tileType = targetDefinition.tileTypes[String(tileId)];
+
+	if (!tileType || !tileType.walkable) {
+		return false;
+	}
+
+	// ENSURE THE DESTINATION DOES NOT ALREADY CONTAIN THIS ENTITY.
+	if (targetMap.entities.has(entityId)) {
+		return false;
+	}
+
+	// REMOVE THE ENTITY FROM ITS SOURCE MAP.
+	sourceMap.entities.delete(entityId);
+
+	// UPDATE ITS LOCATION.
+	entity.mapId = targetMapId;
+	entity.x = x;
+	entity.y = y;
+
+	// STOP ANY ACTIVE MOVEMENT.
+	if (entity.movement) {
+		entity.movement.moving = false;
+	}
+
+	// REGISTER IT IN THE DESTINATION MAP.
+	targetMap.entities.set(entityId, entity);
+
+	// UPDATE BOTH MAP TIMESTAMPS.
+	const now = Date.now();
+
+	sourceMap.lastUpdated = now;
+	targetMap.lastUpdated = now;
+
+	return true;
+}
+
 
 // UPDATE AN ENTITY
 function updateEntity(entityId, mapId, updates) {
 
-    const mapState = maps.get(mapId);
+	const mapState = maps.get(mapId);
 
-    if (!mapState || !updates || typeof updates !== "object" || Array.isArray(updates)) {
-        return false;
-    }
+	if (!mapState || !updates || typeof updates !== "object" || Array.isArray(updates)) {
+		return false;
+	}
 
-    const entity = mapState.entities.get(entityId);
+	const entity = mapState.entities.get(entityId);
 
-    if (!entity) {
-        return false;
-    }
+	// VERIFY ENTITY OWNERSHIP AND REGISTRY CONSISTENCY.
+	if (
+		!entity ||
+		entity.mapId !== mapId ||
+		entities.get(entityId) !== entity
+	) {
+		return false;
+	}
 
-    // Only allow approved properties.
-    const allowedProperties = ["x", "y", "movement"];
+	// VERIFY THE MOVEMENT DATA IS VALID.
+	if (
+		!entity.movement ||
+		typeof entity.movement !== "object" ||
+		Array.isArray(entity.movement)
+	) {
+		return false;
+	}
 
-    if (Object.keys(updates).some(key => !allowedProperties.includes(key))) {
-        return false;
-    }
+	// Only allow approved properties.
+	const allowedProperties = ["x", "y", "movement"];
 
-    let newX = entity.x;
-    let newY = entity.y;
+	if (Object.keys(updates).some(key => !allowedProperties.includes(key))) {
+		return false;
+	}
 
-    // Validate position updates.
-    if ("x" in updates || "y" in updates) {
+	let newX = entity.x;
+	let newY = entity.y;
 
-        if ("x" in updates) newX = updates.x;
-        if ("y" in updates) newY = updates.y;
+	// Validate position updates.
+	if ("x" in updates || "y" in updates) {
 
-        if (!Number.isInteger(newX) || !Number.isInteger(newY)) {
-            return false;
-        }
+		if ("x" in updates) newX = updates.x;
+		if ("y" in updates) newY = updates.y;
 
-        const map = mapState.definition;
+		if (!Number.isInteger(newX) || !Number.isInteger(newY)) {
+			return false;
+		}
 
-        if (
-            newX < 0 || newY < 0 ||
-            newX >= map.width || newY >= map.height
-        ) {
-            return false;
-        }
+		const map = mapState.definition;
 
-        const tileId = map.tiles[newY][newX];
-        const tileType = map.tileTypes[String(tileId)];
+		if (
+			newX < 0 || newY < 0 ||
+			newX >= map.width || newY >= map.height
+		) {
+			return false;
+		}
 
-        if (!tileType || !tileType.walkable) {
-            return false;
-        }
-    }
+		const tileId = map.tiles[newY][newX];
+		const tileType = map.tileTypes[String(tileId)];
 
-    // Validate movement-state updates.
-    let newMovement = { ...entity.movement };
+		if (!tileType || !tileType.walkable) {
+			return false;
+		}
+	}
 
-    if ("movement" in updates) {
+	// Validate movement-state updates.
+	let newMovement = { ...entity.movement };
 
-        const movement = updates.movement;
+	if ("movement" in updates) {
 
-        if (!movement || typeof movement !== "object" || Array.isArray(movement)) {
-            return false;
-        }
+		const movement = updates.movement;
 
-        const allowedMovementProperties = ["moving", "direction"];
+		if (!movement || typeof movement !== "object" || Array.isArray(movement)) {
+			return false;
+		}
 
-        if (Object.keys(movement).some(
-            key => !allowedMovementProperties.includes(key)
-        )) {
-            return false;
-        }
+		const allowedMovementProperties = ["moving", "direction"];
 
-        if ("moving" in movement) {
-            if (typeof movement.moving !== "boolean") {
-                return false;
-            }
+		if (Object.keys(movement).some(
+			key => !allowedMovementProperties.includes(key)
+		)) {
+			return false;
+		}
 
-            newMovement.moving = movement.moving;
-        }
+		if ("moving" in movement) {
+			if (typeof movement.moving !== "boolean") {
+				return false;
+			}
 
-        if ("direction" in movement) {
+			newMovement.moving = movement.moving;
+		}
 
-            const validDirections = ["up", "down", "left", "right"];
+		if ("direction" in movement) {
 
-            if (!validDirections.includes(movement.direction)) {
-                return false;
-            }
+			const validDirections = ["up", "down", "left", "right"];
 
-            newMovement.direction = movement.direction;
-        }
-    }
+			if (!validDirections.includes(movement.direction)) {
+				return false;
+			}
 
-    // Detect whether anything actually changed.
-    const changed =
-        entity.x !== newX ||
-        entity.y !== newY ||
-        entity.movement.moving !== newMovement.moving ||
-        entity.movement.direction !== newMovement.direction;
+			newMovement.direction = movement.direction;
+		}
+	}
 
-    if (!changed) {
-        return false;
-    }
+	// Detect whether anything actually changed.
+	const changed =
+		entity.x !== newX ||
+		entity.y !== newY ||
+		entity.movement.moving !== newMovement.moving ||
+		entity.movement.direction !== newMovement.direction;
 
-    // Apply all changes together.
-    entity.x = newX;
-    entity.y = newY;
-    entity.movement = newMovement;
+	if (!changed) {
+		return false;
+	}
 
-    mapState.lastUpdated = Date.now();
+	// Apply all changes together.
+	entity.x = newX;
+	entity.y = newY;
+	entity.movement = newMovement;
 
-    return true;
+	mapState.lastUpdated = Date.now();
+
+	return true;
 }
 // UPDATE AN ENTITY'S POSITION
 function updateEntityPosition(entityId, mapId, x, y) {
 
-    return updateEntity(entityId, mapId, {
-        x,
-        y
-    });
+	return updateEntity(entityId, mapId, {
+		x,
+		y
+	});
 }
 // GET AN ENTITY
 function getEntity(entityId, mapId) {
 
-    const mapState = maps.get(mapId);
+	const mapState = maps.get(mapId);
 
-    if (!mapState) {
-        return null;
-    }
+	if (!mapState) {
+		return null;
+	}
 
-    return mapState.entities.get(entityId) || null;
+	return mapState.entities.get(entityId) || null;
+}
+
+// GET AN ENTITY BY ITS GLOBAL ID.
+function getEntityById(entityId) {
+
+	return entities.get(entityId) || null;
 }
 
 // GET ALL ENTITIES ON A MAP
 function getMapEntities(mapId) {
 
-    const mapState = maps.get(mapId);
+	const mapState = maps.get(mapId);
 
-    if (!mapState) {
-        return [];
-    }
+	if (!mapState) {
+		return [];
+	}
 
-    return Array.from(mapState.entities.values());
+	return Array.from(mapState.entities.values());
 }
 
 // GET CLIENT-SAFE ENTITIES FOR A MAP
 function getClientMapEntities(mapId) {
 
-    return getMapEntities(mapId).map(entity =>
-        entityFactory.toClientEntity(entity)
-    );
+	return getMapEntities(mapId).map(entity =>
+		entityFactory.toClientEntity(entity)
+	);
 }
 
 // FIND A PLAYER ENTITY BY CONNECTION
 function getPlayerEntity(connection) {
 
-    for (const mapState of maps.values()) {
+	for (const mapState of maps.values()) {
 
-        for (const entity of mapState.entities.values()) {
+		for (const entity of mapState.entities.values()) {
 
-            if (
-                entity.type === "player" &&
-                entity.data.connection === connection
-            ) {
-                return entity;
-            }
-        }
-    }
+			if (
+				entity.type === "player" &&
+				entity.data.connection === connection
+			) {
+				return entity;
+			}
+		}
+	}
 
-    return null;
+	return null;
 }
 
 
 // GET ALL LOADED MAP IDS
 function getMapIds() {
-    return Array.from(maps.keys());
+	return Array.from(maps.keys());
 }
 
 module.exports = {
-    initialize,
-    getMap,
-    getMapState,
-    addPlayer,
-    removePlayer,
-    getMapIds,
-    addEntity,
-    removeEntity,
-    getEntity,
-    updateEntity,
-    updateEntityPosition,
-    getMapEntities,
-    getClientMapEntities,
-    getPlayerEntity
+	initialize,
+	getMap,
+	getMapState,
+	addPlayer,
+	removePlayer,
+	getMapIds,
+	addEntity,
+	removeEntity,
+	transferEntity,
+	getEntity,
+	getEntityById,
+	updateEntity,
+	updateEntityPosition,
+	getMapEntities,
+	getClientMapEntities,
+	getPlayerEntity
 };

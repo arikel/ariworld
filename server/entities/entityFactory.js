@@ -6,9 +6,18 @@ function createEntity(data) {
         throw new Error("Invalid entity data.");
     }
 
-    if (!data.id || !data.type || !data.mapId || !data.name) {
-        throw new Error("Entity is missing required properties.");
-    }
+    	// VALIDATE REQUIRED ENTITY PROPERTIES.
+	if (
+		!data.id ||
+		typeof data.type !== "string" ||
+		!data.type.trim() ||
+		typeof data.mapId !== "string" ||
+		!data.mapId.trim() ||
+		typeof data.name !== "string" ||
+		!data.name.trim()
+	) {
+		throw new Error("Entity is missing required properties.");
+	}
 
     if (!Number.isInteger(data.x) || !Number.isInteger(data.y)) {
         throw new Error("Entity position must use integer coordinates.");
