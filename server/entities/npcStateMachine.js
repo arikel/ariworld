@@ -92,7 +92,13 @@ function createBrain(initialState = "idle") {
 			reportedSightings: new Map(),
 			
 			// Entities already encountered.
-			encounterHistory: new Map()
+			encounterHistory: new Map(),
+
+			// Entities already considered for a reaction.
+			reactedEntities: new Set(),
+			
+			// Entities noticed but awaiting a reaction.
+			pendingSightings: new Map()
 		}
 	};
 }

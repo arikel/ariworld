@@ -98,9 +98,35 @@ function updateAwareness(npcId, mapId) {
 
 	return true;
 }
+
+// GET ENTITIES THAT THIS NPC HAS NOT REACTED TO YET.
+function getUnreactedVisibleEntities(npcId) {
+
+	const brain = require("./npcManager").getBrain(npcId);
+
+	if (!brain || !brain.awareness || !brain.reactedEntities) {
+		return [];
+	}
+
+	const unreactedEntities = [];
+
+	for (const [entityId, memory] of brain.awareness.knownEntities) {
+
+		if (
+			memory.visible &&
+			!brain.reactedEntities.has(entityId)
+		) {
+			unreactedEntities.push(memory);
+		}
+	}
+
+	return unreactedEntities;
+}
+
 module.exports = {
 	getDistance,
 	detectNearbyEntities,
-	updateAwareness
+	updateAwareness,
+	getUnreactedVisibleEntities
 };
 

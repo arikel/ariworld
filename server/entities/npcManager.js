@@ -1,3 +1,5 @@
+
+
 const npcStateMachine = require("./npcStateMachine");
 const worldManager = require("../worldManager");
 const npcRoutines = require("./npcRoutines");
@@ -378,6 +380,24 @@ function executeInvestigationDecision(npc, decision) {
 		});
 	}
 
+	// THE VILLAGE GUARD APPROACHES AN UNFAMILIAR VISITOR.
+	if (
+		npc.data?.role === "guard" &&
+		decision.reaction === "inspect_visitor"
+	) {
+
+		return assignGoal(npc.id, {
+			type: "go_to_location",
+			target: {
+				mapId: decision.mapId,
+				x: decision.x,
+				y: decision.y
+			},
+			targetEntityId: decision.subjectId,
+			priority: 5
+		});
+	}
+
 	return false;
 }
 
@@ -641,7 +661,7 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
 		if (
 			completedGoal &&
 			completedGoal.targetEntityId &&
-			npc.data?.role === "elder" &&
+			["elder", "guard"].includes(npc.data?.role) &&
 			completedGoal.type === "go_to_location"
 		) {
 			const target = npcInteraction.findNearbyTarget(
@@ -1188,7 +1208,12 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 				}
 			}
 		}
-
+		
+		// REACT TO NEWLY NOTICED ENTITIES.
+		if (processNPCSightings(npcId, mapId)) {
+			scheduleNPC(npcId, mapId, onUpdated, NPC_AI_INTERVAL);
+			return;
+		}
 		
 		// CONSIDER MAKING AN AMBIENT REMARK.
 		tryAmbientSpeech(npc);
@@ -1688,6 +1713,126 @@ function sendEvent(npcId, event) {
 	return transitionNPC(npcId, event);
 }
 
+// PROCESS NEWLY NOTICED ENTITIES.
+function processNPCSightings(npcId, mapId) {
+
+	const brain = npcBrains.get(npcId);
+	const npc = worldManager.getEntity(npcId, mapId);
+
+	if (
+		!brain ||
+		!npc ||
+		npc.type !== "npc" ||
+		brain.investigation
+	) {
+		return false;
+	}
+
+	const visibleEntities = [];
+
+	for (const [entityId, memory] of brain.awareness.pendingSightings) {
+
+		const entity = worldManager.getEntity(entityId, memory.mapId);
+
+		if (entity && entity.type === "player") {
+			visibleEntities.push(entity);
+		}
+	}
+
+	for (const entity of npcAwareness.getUnreactedVisibleEntities(npcId)) {
+
+		if (!visibleEntities.some(existing => existing.id === entity.id)) {
+			visibleEntities.push(entity);
+		}
+	}
+
+	for (const entity of visibleEntities) {
+
+		// IGNORE NPCs AND OTHER ENTITY TYPES FOR NOW.
+		if (entity.type !== "player") {
+			continue;
+		}
+
+		const outcome = {
+			npcId: npc.id,
+			npcName: npc.name,
+			mapId: entity.mapId,
+			x: entity.x,
+			y: entity.y,
+			discoveredEntities: [entity]
+		};
+
+		const interpretation =
+			npcInvestigationHandler.interpretInvestigation(
+				npc,
+				outcome
+			);
+
+		if (!interpretation) {
+			continue;
+		}
+		
+		let decisionPostponed = false;
+		
+		for (const entry of interpretation.interpretations) {
+
+			const decision = npcDecisionMaker.evaluateInvestigation(
+				npc,
+				outcome,
+				entry,
+				brain
+			);
+
+			if (!decision) {
+				continue;
+			}
+			
+			if (decision.decision === "postpone") {
+
+				decisionPostponed = true;
+
+				brain.awareness.pendingSightings.set(entity.id, {
+					entityId: entity.id,
+					entityName: entity.name,
+					mapId: entity.mapId,
+					x: entity.x,
+					y: entity.y,
+					reaction: entry.reaction,
+					message: entry.message
+				});
+			}
+			
+			if (!brain.awareness.investigationDecisions) {
+				brain.awareness.investigationDecisions = [];
+			}
+
+			brain.awareness.investigationDecisions.push(decision);
+
+			if (
+				decision.decision === "accept" &&
+				executeInvestigationDecision(npc, decision)
+			) {
+
+				brain.reactedEntities.add(entity.id);
+
+				console.log(
+					`NPC ${npcId} reacted to newly noticed visitor ${entity.name}:`,
+					decision.reaction
+				);
+
+				return true;
+			}
+		}
+
+		// REMEMBER THE ENTITY ONLY IF ITS REACTION WAS NOT POSTPONED.
+		if (!decisionPostponed) {
+			brain.reactedEntities.add(entity.id);
+		}
+	}
+
+	return false;
+}
+
 // UPDATE ONE NPC'S INVESTIGATION
 function updateNPCInvestigation(npcId) {
 
@@ -1716,7 +1861,7 @@ function updateNPCInvestigation(npcId) {
 	);
 	
 	// MARK A REPORTED SIGHTING AS INVESTIGATED.
-	if (investigation.sightingId) {
+	if (outcome && investigation.sightingId) {
 
 		const memory = npcSightingMemory.markSightingInvestigated(
 			npc,

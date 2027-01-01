@@ -1,3 +1,5 @@
+
+
 // INTERPRET AN NPC'S INVESTIGATION OUTCOME.
 function interpretInvestigation(npc, outcome) {
 
