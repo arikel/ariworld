@@ -2,47 +2,57 @@
 let nextGoalId = 1;
 
 const validStates = [
-    "idle",
-    "wandering",
-    "travelling",
-    "working",
-    "resting"
+	"idle",
+	"wandering",
+	"travelling",
+	"working",
+	"resting",
+	"talking"
 ];
 
 // Allowed transitions between NPC states.
 const transitions = {
 
-    idle: {
-        start_wandering: "wandering",
-        start_travelling: "travelling",
-        start_working: "working",
-        start_resting: "resting"
-    },
+	idle: {
+		start_wandering: "wandering",
+		start_travelling: "travelling",
+		start_working: "working",
+		start_resting: "resting",
+		start_talking: "talking"
+	},
 
-    wandering: {
-        stop: "idle",
-        start_travelling: "travelling",
-        start_working: "working",
-        start_resting: "resting"
-    },
+	wandering: {
+		stop: "idle",
+		start_travelling: "travelling",
+		start_working: "working",
+		start_resting: "resting",
+		start_talking: "talking"
+	},
 
-    travelling: {
-        arrived: "idle",
-        start_wandering: "wandering",
-        start_working: "working",
-        start_resting: "resting"
-    },
+	travelling: {
+		arrived: "idle",
+		start_wandering: "wandering",
+		start_working: "working",
+		start_resting: "resting",
+		start_talking: "talking"
+	},
 
-    working: {
-    finish_working: "idle",
-    start_wandering: "wandering",
-    start_resting: "resting",
-    start_travelling: "travelling"
+	working: {
+		finish_working: "idle",
+		start_wandering: "wandering",
+		start_resting: "resting",
+		start_travelling: "travelling",
+		start_talking: "talking"
 	},
 
 	resting: {
 		wake_up: "idle",
-		start_travelling: "travelling"
+		start_travelling: "travelling",
+		start_talking: "talking"
+	},
+
+	talking: {
+		stop_talking: "idle"
 	}
 };
 
@@ -56,6 +66,7 @@ function createBrain(initialState = "idle") {
 	return {
 		state: initialState,
 		stateChangedAt: Date.now(),
+		previousState: null,
 
 		// The currently active goal.
 		goal: null,

@@ -1,7 +1,7 @@
 // ARIWORLD WORLD CLOCK
 
 // Duration of one game minute in real milliseconds.
-let gameMinuteDuration = 1000;
+let gameMinuteDuration = 200;
 
 // Current world time.
 let worldTime = {

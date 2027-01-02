@@ -199,27 +199,146 @@ button:hover {
 }
 
 /* CHAT WINDOW */
+/* CHAT WINDOW */
 
 #chatWindow {
 	display: flex;
 	flex: 1;
-	flex-direction: column;
-	min-width: 180px;
+	min-width: 280px;
 	height: 384px;
 	background: #252a33;
 	border: 1px solid #454c58;
 	border-radius: 6px;
 	overflow: hidden;
+	text-align: left;
 }
+
+/* VERTICAL CHAT SIDEBAR */
+
+#chatSidebar {
+	display: flex;
+	flex: 0 0 115px;
+	flex-direction: column;
+	background: #1e232b;
+	border-right: 1px solid #454c58;
+	overflow-y: auto;
+}
+
+/* CHAT TAB LIST */
+
+#chatTabs {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding: 6px;
+}
+
+/* CHAT TAB BUTTONS */
+
+#chatWindow .chat-tab {
+	width: 100%;
+	min-width: 0;
+	margin: 0;
+	padding: 9px 7px;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	background: #303640;
+	color: #c5cbd3;
+	cursor: pointer;
+	font-size: 13px;
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+#chatWindow .chat-tab:hover {
+	background: #3b4350;
+}
+
+#chatWindow .chat-tab.active {
+	background: #3579c9;
+	color: white;
+}
+
+/* PRIVATE AND NPC CHAT ENTRIES */
+
+#chatWindow .private-chat-tab {
+	display: flex;
+	flex: 0 0 auto;
+	min-width: 0;
+	width: 100%;
+}
+
+/* PRIVATE CHAT BUTTON */
+
+#chatWindow .private-chat-tab .chat-tab {
+	flex: 1;
+	border-left: 2px solid #d6a64f;
+}
+
+/* CLOSE BUTTON */
+
+#chatWindow .chat-tab-close {
+	flex: 0 0 25px;
+	width: 25px;
+	min-width: 25px;
+	margin: 0;
+	padding: 0;
+	border: 1px solid #454c58;
+	border-radius: 4px;
+	background: #303640;
+	color: #c5cbd3;
+	cursor: pointer;
+	font-size: 15px;
+}
+
+#chatWindow .chat-tab-close:hover {
+	background: #a33b3b;
+	color: white;
+}
+
+/* ACTIVE PRIVATE CHAT */
+
+#chatWindow .private-chat-tab .chat-tab.active,
+#chatWindow .private-chat-tab .chat-tab-close.active {
+	background: #66512d;
+	border-color: #d6a64f;
+	color: white;
+}
+
+/* CONVERSATION AREA */
+
+#chatConversation {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+}
+
+/* CONVERSATION NOTICE */
+
+#chatNotice {
+	padding: 7px 10px;
+	background: #303640;
+	border-bottom: 1px solid #454c58;
+	font-size: 12px;
+	color: #d6a64f;
+}
+
+/* CHAT MESSAGES */
 
 #chatMessages {
 	flex: 1;
+	min-height: 0;
 	padding: 10px;
 	overflow-y: auto;
 	overflow-wrap: anywhere;
 	font-size: 13px;
 	line-height: 1.5;
 }
+
+/* CHAT INPUT */
 
 #chatForm {
 	display: flex;
@@ -239,94 +358,6 @@ button:hover {
 	flex-shrink: 0;
 	background: #3579c9;
 }
-/* CHAT TABS */
-
-#chatTabs {
-	display: flex;
-	align-items: stretch;
-	gap: 4px;
-	padding: 6px 6px 0;
-	background: #1e232b;
-	border-bottom: 1px solid #454c58;
-	overflow-x: auto;
-	overflow-y: hidden;
-	flex-shrink: 0;
-}
-
-.chat-tab {
-	flex: 0 0 90px;
-	width: 90px;
-	min-width: 90px;
-	margin: 0;
-	padding: 7px 8px;
-	border: 1px solid #454c58;
-	border-bottom: none;
-	border-radius: 6px 6px 0 0;
-	background: #303640;
-	color: #c5cbd3;
-	cursor: pointer;
-	font-size: 13px;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.chat-tab:hover {
-	background: #3b4350;
-}
-
-.chat-tab.active {
-	background: #3579c9;
-	color: white;
-}
-
-/* PRIVATE AND NPC CHAT TAB CONTAINER */
-
-.private-chat-tab {
-	display: flex;
-	align-items: stretch;
-	flex: 0 0 auto;
-	min-width: 0;
-}
-
-/* PRIVATE AND NPC CHAT BUTTON */
-
-.private-chat-tab .chat-tab {
-	border-top: 2px solid #d6a64f;
-	border-radius: 6px 0 0 0;
-}
-
-/* PRIVATE AND NPC CHAT CLOSE BUTTON */
-
-#gameScreen #chatTabs .chat-tab-close {
-	width: 25px;
-	min-width: 25px;
-	flex-shrink: 0;
-	margin: 0;
-	padding: 0;
-	border: 1px solid #454c58;
-	border-left: none;
-	border-bottom: none;
-	border-radius: 0 6px 0 0;
-	background: #303640;
-	color: #c5cbd3;
-	cursor: pointer;
-	font-size: 15px;
-}
-
-#gameScreen #chatTabs .chat-tab-close:hover {
-	background: #a33b3b;
-	color: white;
-}
-
-/* ACTIVE PRIVATE AND NPC CHAT */
-
-#gameScreen #chatTabs .private-chat-tab .chat-tab.active,
-#gameScreen #chatTabs .private-chat-tab .chat-tab-close.active {
-	background: #66512d !important;
-	border-color: #d6a64f;
-	color: white;
-}
 
 /* NARROW GAME LAYOUT */
 
@@ -339,10 +370,14 @@ button:hover {
 	#chatWindow {
 		width: 100%;
 		height: 220px;
+		min-width: 0;
+	}
+
+	#chatSidebar {
+		flex-basis: 100px;
 	}
 
 }
-
 
 /* CHAT TAB COLOURS */
 

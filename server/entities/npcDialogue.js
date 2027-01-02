@@ -103,8 +103,28 @@ function generateResponse(npc, player, message) {
 
 	let dialogue = null;
 
+	// RECOGNISE FAREWELLS.
+	if (/^(bye|goodbye|farewell|see you|got to go|i have to go)\b/.test(text)) {
+
+		switch (role) {
+			case "elder":
+				dialogue = "Until we meet again. May your path be peaceful.";
+				break;
+
+			case "guard":
+				dialogue = "Very well. Stay safe out there.";
+				break;
+
+			case "villager":
+				dialogue = "Goodbye! Take care of yourself.";
+				break;
+
+			default:
+				dialogue = "Goodbye.";
+		}
+
 	// RECOGNISE SIMPLE GREETINGS.
-	if (/^(hello|hi|hey|greetings)\b/.test(text)) {
+	} else if (/^(hello|hi|hey|greetings)\b/.test(text)) {
 
 		switch (role) {
 			case "elder":
@@ -193,6 +213,7 @@ function generateResponse(npc, player, message) {
 		text: dialogue
 	};
 }
+
 
 module.exports = {
 	generateGreeting,

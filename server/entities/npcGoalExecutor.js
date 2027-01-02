@@ -17,6 +17,8 @@ function isValidGoalType(type) {
 
     return validGoalTypes.includes(type);
 }
+
+
 // VALIDATE AN NPC GOAL
 function validateGoal(goal) {
 

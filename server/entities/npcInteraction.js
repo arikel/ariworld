@@ -219,13 +219,8 @@ function getEntityInteractions(entityId) {
 	});
 }
 
-
-// CANCEL ALL ACTIVE INTERACTIONS INVOLVING AN ENTITY.
+// CANCEL ALL INTERACTIONS INVOLVING ONE ENTITY.
 function cancelEntityInteractions(entityId) {
-
-	if (typeof entityId !== "string" || !entityId.trim()) {
-		return 0;
-	}
 
 	let cancelledCount = 0;
 
@@ -233,7 +228,10 @@ function cancelEntityInteractions(entityId) {
 
 		if (
 			interaction.status === "active" &&
-			(interaction.npcId === entityId || interaction.targetId === entityId)
+			(
+				interaction.npcId === entityId ||
+				interaction.targetId === entityId
+			)
 		) {
 			if (cancelInteraction(interaction.id)) {
 				cancelledCount++;

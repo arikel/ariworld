@@ -19,12 +19,20 @@ const npcInteraction = require("./npcInteraction");
 const npcCommunication = require("./npcCommunication");
 const npcSightingMemory = require("./npcSightingMemory");
 const npcEncounterMemory = require("./npcEncounterMemory");
+const npcDialogue = require("./npcDialogue");
 
 // NPC AI AND MOVEMENT TIMING
 
 // AMBIENT NPC SPEECH TIMING
 const NPC_SPEECH_MIN_INTERVAL = 15000;
 const NPC_SPEECH_MAX_INTERVAL = 30000;
+
+// NPC CONVERSATION PATIENCE, IN MILLISECONDS.
+const NPC_CONVERSATION_PATIENCE = {
+	elder: 60000,
+	guard: 30000,
+	villager: 45000
+};
 
 // EACH NPC HAS ITS OWN SPEECH COOLDOWN.
 const npcSpeechCooldowns = new Map();
@@ -96,16 +104,34 @@ function scheduleNPCMovement(npcId, mapId, onUpdated, delay = NPC_STEP_INTERVAL)
 		}
 
 		// CONTINUE WANDERING ALONG A STORED ROUTE.
+				// CONTINUE PATROLLING OR WANDERING.
 		else if (brain.state === "wandering") {
 
-			const wander = brain.wander;
+			const isPatrolling = brain.activity === "patrol";
+			
+			const routeData = isPatrolling
+				? brain.patrol
+				: brain.wander;
+			
+			if (npcId === "npc:4") {
+				/*
+				console.log("[PATROL DEBUG]", {
+					state: brain.state,
+					activity: brain.activity,
+					patrolDataExists: !!brain.patrol,
+					waypoints: brain.patrol?.waypoints,
+					route: brain.patrol?.route,
+					waypointIndex: brain.patrol?.waypointIndex
+				});
+				*/
+			}
 
 			// CHECK WHETHER THE NPC HAS REACHED ITS DESTINATION.
 			if (
-				wander.route &&
-				wander.route.pathIndex >= wander.route.path.length
+				routeData.route &&
+				routeData.route.pathIndex >= routeData.route.path.length
 			) {
-				wander.route = null;
+				routeData.route = null;
 
 				// STOP THE WALKING ANIMATION.
 				const stopped = worldManager.updateEntity(
@@ -124,34 +150,48 @@ function scheduleNPCMovement(npcId, mapId, onUpdated, delay = NPC_STEP_INTERVAL)
 					);
 				}
 
-				// TAKE A RANDOM BREAK BEFORE WANDERING AGAIN.
-				wander.pauseUntil = Date.now() +
-					1000 + Math.floor(Math.random() * 3001);
+				// PAUSE BEFORE MOVING TO THE NEXT DESTINATION.
+				routeData.pauseUntil = Date.now() +
+					1000 + Math.floor(Math.random() * 2001);
+
+				// ADVANCE TO THE NEXT PATROL WAYPOINT.
+				if (isPatrolling) {
+					routeData.waypointIndex =
+						(routeData.waypointIndex + 1) %
+						routeData.waypoints.length;
+				}
 			}
 
-			// WAIT UNTIL THE NPC'S PAUSE HAS ENDED.
+			// WAIT UNTIL THE PAUSE HAS ENDED.
 			if (
-				wander.pauseUntil &&
-				Date.now() < wander.pauseUntil
+				routeData.pauseUntil &&
+				Date.now() < routeData.pauseUntil
 			) {
 				// REMAIN STILL.
 			}
 
 			else {
 
-				wander.pauseUntil = null;
+				routeData.pauseUntil = null;
 
-				// CHOOSE A NEW DESTINATION WHEN NECESSARY.
-				if (!wander.route) {
-					createWanderingRoute(npc, brain);
+				// CREATE A ROUTE WHEN NECESSARY.
+				if (!routeData.route) {
+
+					if (isPatrolling) {
+						createPatrolRoute(npc, brain);
+					}
+					else {
+						createWanderingRoute(npc, brain);
+					}
 				}
 
 				// FOLLOW THE STORED ROUTE.
-				if (wander.route) {
-					moveNPCAlongWanderingRoute(
+				if (routeData.route) {
+					moveNPCAlongRoute(
 						npcId,
 						mapId,
-						onUpdated
+						onUpdated,
+						isPatrolling ? "patrol" : "wander"
 					);
 				}
 			}
@@ -316,6 +356,41 @@ function createWanderingRoute(npc, brain) {
 	return true;
 }
 
+// CREATE A NEW PATROL ROUTE FOR ONE GUARD.
+function createPatrolRoute(npc, brain) {
+
+	const patrol = brain.patrol;
+
+	if (!patrol || !patrol.waypoints.length) {
+		return false;
+	}
+
+	const destination = patrol.waypoints[patrol.waypointIndex];
+
+	const map = worldManager.getMap(npc.mapId);
+
+	const path = pathfinding.findPath(
+		map,
+		npc.x,
+		npc.y,
+		destination.x,
+		destination.y
+	);
+
+	if (!path || path.length === 0) {
+		return false;
+	}
+
+	// STORE THE DESTINATION AND ITS COMPLETE PATH.
+	patrol.route = {
+		target: destination,
+		path,
+		pathIndex: 0
+	};
+
+	return true;
+}
+
 // ASSIGN A GOAL TO ONE NPC
 function assignGoal(npcId, goal) {
 
@@ -333,6 +408,12 @@ function assignGoal(npcId, goal) {
 	// DISCARD ANY EXISTING WANDERING ROUTE.
 	brain.wander.route = null;
 	brain.wander.pauseUntil = null;
+	
+	// DISCARD ANY EXISTING PATROL ROUTE.
+	if (brain.patrol) {
+		brain.patrol.route = null;
+		brain.patrol.pauseUntil = null;
+	}
 
 	// CANCEL ANY PENDING WANDERING MOVEMENT.
 	stopNPCMovementTimer(npcId);
@@ -361,24 +442,74 @@ function executeInvestigationDecision(npc, decision) {
 	if (!decision || decision.decision !== "accept") {
 		return false;
 	}
-
-	// THE VILLAGE ELDER APPROACHES AN UNFAMILIAR VISITOR.
-	if (
+// CHECK WHETHER THIS NPC SHOULD APPROACH THE VISITOR.
+const shouldApproach =
+	(
 		npc.data?.role === "elder" &&
 		decision.reaction === "offer_help"
-	) {
+	) ||
+	(
+		npc.data?.role === "guard" &&
+		decision.reaction === "inspect_visitor"
+	);
 
-		return assignGoal(npc.id, {
-			type: "go_to_location",
-			target: {
-				mapId: decision.mapId,
-				x: decision.x,
-				y: decision.y
-			},
-			targetEntityId: decision.subjectId,
-			priority: 5
-		});
+if (!shouldApproach) {
+	return false;
+}
+
+// FIND A REACHABLE TILE ADJACENT TO THE VISITOR.
+const map = worldManager.getMap(decision.mapId);
+
+if (!map) return false;
+
+const adjacentTiles = [
+	{ x: decision.x, y: decision.y - 1 },
+	{ x: decision.x + 1, y: decision.y },
+	{ x: decision.x, y: decision.y + 1 },
+	{ x: decision.x - 1, y: decision.y }
+];
+
+let bestTarget = null;
+let shortestPath = null;
+
+for (const tile of adjacentTiles) {
+
+	if (!pathfinding.isWalkable(map, tile.x, tile.y)) {
+		continue;
 	}
+
+	const path = pathfinding.findPath(
+		map,
+		npc.x,
+		npc.y,
+		tile.x,
+		tile.y
+	);
+
+	if (!path) continue;
+
+	if (!shortestPath || path.length < shortestPath.length) {
+		bestTarget = tile;
+		shortestPath = path;
+	}
+	
+}
+
+	if (!bestTarget) {
+		return false;
+	}
+
+	// ASSIGN THE APPROACH GOAL.
+	return assignGoal(npc.id, {
+		type: "go_to_location",
+		target: {
+			mapId: decision.mapId,
+			x: bestTarget.x,
+			y: bestTarget.y
+		},
+		targetEntityId: decision.subjectId,
+		priority: 5
+	});
 
 	// THE VILLAGE GUARD APPROACHES AN UNFAMILIAR VISITOR.
 	if (
@@ -687,7 +818,7 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
 						`NPC ${npcId} initiated an interaction with ${target.name}.`
 					);
 
-					transitionNPC(npcId, "start_wandering");
+					transitionNPC(npcId, "arrived");
 
 					
 					return "interacting";
@@ -726,6 +857,11 @@ function updateNPCGoal(npcId, mapId, onUpdated) {
 
             transitionNPC(npcId, "arrived");
         }
+        
+        // PREVENT AN NPC FROM REMAINING IN TRAVELLING WITHOUT A GOAL.
+		if (!brain.goal && brain.state === "travelling") {
+			transitionNPC(npcId, "arrived");
+		}
 
         // Stop walking only if no new goal was assigned.
         if (!brain.goal) {
@@ -841,17 +977,23 @@ function moveNPCAlongPath(npcId, mapId, onUpdated) {
 }
 
 
-// MOVE ONE NPC ONE STEP ALONG ITS WANDERING ROUTE.
-function moveNPCAlongWanderingRoute(npcId, mapId, onUpdated) {
+// MOVE ONE NPC ONE STEP ALONG A STORED ROUTE.
+function moveNPCAlongRoute(npcId, mapId, onUpdated, routeType) {
 
 	const npc = worldManager.getEntity(npcId, mapId);
 	const brain = npcBrains.get(npcId);
 
-	if (!npc || !brain || !brain.wander?.route) {
+	if (!npc || !brain) {
 		return false;
 	}
 
-	const route = brain.wander.route;
+	const routeData = brain[routeType];
+
+	if (!routeData?.route) {
+		return false;
+	}
+
+	const route = routeData.route;
 
 	if (!route.path || route.pathIndex >= route.path.length) {
 		return false;
@@ -884,7 +1026,7 @@ function moveNPCAlongWanderingRoute(npcId, mapId, onUpdated) {
 
 	if (!updated) {
 		// DISCARD THE BLOCKED ROUTE.
-		brain.wander.route = null;
+		routeData.route = null;
 		return false;
 	}
 
@@ -1116,40 +1258,106 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 		if (talking) {
 			// REMEMBER THAT THIS NPC IS PAUSED BY A CONVERSATION.
 			conversationPausedNPCs.add(npcId);
-
-			// CHECK FOR 30 SECONDS OF PLAYER INACTIVITY.
-			const lastMessageAt = talking.conversation.lastMessageAt;
+			
+			// CHECK WHETHER THE PLAYER IS STILL WITHIN INTERACTION RANGE.
+			const player = worldManager.getEntity(
+				talking.targetId,
+				talking.mapId
+			);
+			
+			// ALLOW NORMAL NPC BEHAVIOUR TO RESUME IF THE CONVERSATION ENDED.
+			if (talking.status !== "active") {
+				// DO NOT KEEP THE NPC PAUSED.
+				conversationPausedNPCs.delete(npcId);
+			} else {
+				
+			const distance = player
+				? Math.abs(npc.x - player.x) + Math.abs(npc.y - player.y)
+				: Infinity;
 
 			if (
-				lastMessageAt &&
-				Date.now() - lastMessageAt >= 30000
+				!player ||
+				player.mapId !== npc.mapId ||
+				distance > 1
 			) {
-				// CANCEL THE INACTIVE CONVERSATION.
-				npcInteraction.cancelInteraction(talking.id);
+				// END THE CONVERSATION WHEN THE PLAYER WALKS AWAY.
+				if (npcInteraction.completeInteraction(talking.id)) {
 
+					endNPCConversation(npcId);
+
+					// NOTIFY THE PLAYER.
+					const connection = player?.data?.connection;
+
+					if (connection && connection.readyState === 1) {
+						connection.send(JSON.stringify({
+							type: "conversation_ended",
+							interactionId: talking.id,
+							npcId: talking.npcId,
+							npcName: talking.npcName,
+							reason: "out_of_range",
+							message: "You've wandered too far away."
+						}));
+					}
+				}
+			}
+			
+			// CHECK FOR 30 SECONDS OF PLAYER INACTIVITY.
+			// CHECK WHETHER THIS NPC HAS RUN OUT OF PATIENCE.
+			const lastMessageAt = talking.conversation.lastMessageAt;
+			const role = npc.data.role;
+			const patience = NPC_CONVERSATION_PATIENCE[role] ?? 30000;
+
+			if (
+				player &&
+				player.mapId === npc.mapId &&
+				distance <= 1 &&
+				lastMessageAt &&
+				Date.now() - lastMessageAt >= patience
+			) {
 				// FIND THE PLAYER WHO WAS TALKING TO THIS NPC.
 				const player = worldManager.getEntity(
 					talking.targetId,
 					talking.mapId
 				);
 
-				const connection = player?.data?.connection;
+				// GENERATE A ROLE-APPROPRIATE FAREWELL.
+				const farewell = npcDialogue.generateResponse(
+					npc,
+					player,
+					"goodbye"
+				);
 
-				// NOTIFY THE PLAYER THAT THE CONVERSATION HAS ENDED.
-				if (connection && connection.readyState === 1) {
-					connection.send(JSON.stringify({
-						type: "conversation_ended",
-						interactionId: talking.id,
-						npcId: talking.npcId,
-						npcName: talking.npcName,
-						reason: "timeout",
-						message: "This conversation has ended because you were inactive."
-					}));
+				// RECORD THE NPC'S FAREWELL IN THE CONVERSATION.
+				if (farewell) {
+					npcInteraction.addConversationMessage(
+						talking.id,
+						npc.id,
+						npc.name,
+						farewell.text
+					);
 				}
 
-				// ALLOW NORMAL NPC BEHAVIOUR TO RESUME BELOW.
+				// COMPLETE THE CONVERSATION.
+				if (npcInteraction.completeInteraction(talking.id)) {
+					endNPCConversation(npcId);
+					const connection = player?.data?.connection;
 
-			} else {
+					// NOTIFY THE PLAYER THAT THE NPC HAS ENDED THE CONVERSATION.
+					if (connection && connection.readyState === 1) {
+						connection.send(JSON.stringify({
+							type: "conversation_ended",
+							interactionId: talking.id,
+							npcId: talking.npcId,
+							npcName: talking.npcName,
+							reason: "patience",
+							message: farewell?.text || "I must be going now."
+						}));
+					}
+				}
+
+			// ALLOW NORMAL NPC BEHAVIOUR TO RESUME BELOW.
+
+			
 				
 				// CANCEL ANY PENDING MOVEMENT STEP.
 				stopNPCMovementTimer(npcId);
@@ -1183,7 +1391,7 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 				return;
 			}
 		}
-
+	}
 		// RESTORE THE NPC'S DAILY ROUTINE AFTER A CONVERSATION.
 		if (
 			conversationPausedNPCs.has(npcId) &&
@@ -1205,12 +1413,31 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 						role,
 						currentTime.hour
 					);
+					
+					
 				}
+			}
+			
+			// RESTART MOVEMENT AFTER RESTORING THE DAILY ACTIVITY.
+			const restoredBrain = npcBrains.get(npcId);
+
+			if (
+				restoredBrain &&
+				(
+					restoredBrain.goal ||
+					restoredBrain.state === "wandering"
+				)
+			) {
+				scheduleNPCMovement(npcId, mapId, onUpdated);
 			}
 		}
 		
 		// REACT TO NEWLY NOTICED ENTITIES.
 		if (processNPCSightings(npcId, mapId)) {
+
+			// START MOVEMENT TOWARDS THE NEW INVESTIGATION GOAL.
+			scheduleNPCMovement(npcId, mapId, onUpdated);
+
 			scheduleNPC(npcId, mapId, onUpdated, NPC_AI_INTERVAL);
 			return;
 		}
@@ -1252,7 +1479,9 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 		) {
 			scheduleNPCMovement(npcId, mapId, onUpdated);
 		}
-
+		
+		// TEMPORARY NPC LIFECYCLE DIAGNOSTICS.
+		
         // Schedule this NPC's next movement independently.
         scheduleNPC(
             npcId,
@@ -1630,7 +1859,6 @@ function handleVillageSafe(event) {
     }
 }
 
-
 // INITIALIZE ONE NPC'S BRAIN.
 function initializeNPCBrain(npc) {
 
@@ -1642,14 +1870,22 @@ function initializeNPCBrain(npc) {
 		return false;
 	}
 
-	npcBrains.set(
-		npc.id,
-		npcStateMachine.createBrain("wandering")
-	);
+	const brain = npcStateMachine.createBrain("wandering");
+
+	// INITIALIZE PATROL DATA FOR GUARDS.
+	if (npc.data?.role === "guard" && npc.data.patrol) {
+		brain.patrol = {
+			waypoints: npc.data.patrol.waypoints,
+			waypointIndex: npc.data.patrol.waypointIndex,
+			route: null,
+			pauseUntil: null
+		};
+	}
+
+	npcBrains.set(npc.id, brain);
 
 	return true;
 }
-
 
 // START AUTONOMOUS NPC MOVEMENT
 function start(onUpdated, onStateChanged, onAmbientSpeech) {
@@ -1756,7 +1992,17 @@ function processNPCSightings(npcId, mapId) {
 	}
 	
 	// KEEP SIGHTINGS PENDING WHILE THE NPC HAS AN ACTIVE GOAL.
+	
 	if (brain.goal) {
+		/*
+		console.log("[SIGHTING BLOCKED]", {
+			npcId: npcId,
+			activity: brain.activity,
+			state: brain.state,
+			goal: brain.goal,
+			investigation: brain.investigation
+		});
+		*/
 		return false;
 	}
 	
@@ -2015,11 +2261,8 @@ function applyScheduledState(npcId, role, hour) {
 		return false;
 	}
 
-	const activity = npcRoutines.getScheduledActivity(
-		role,
-		hour
-	);
-
+	const activity = npcRoutines.getScheduledActivity(role, hour, npcId);
+	
 	if (!activity) {
 		return false;
 	}
@@ -2046,7 +2289,48 @@ function applyScheduledState(npcId, role, hour) {
 	// The current activity is already underway.
 	if (brain.activity === activity) {
 
-		// The NPC has completed its journey to work.
+		// Restore wandering after an interruption.
+		if (activity === "wander" && brain.state === "idle") {
+			return transitionNPC(npcId, "start_wandering");
+		}
+
+		// Restore resting after an interruption.
+		if (activity === "rest" && brain.state === "idle") {
+			return transitionNPC(npcId, "start_resting");
+		}
+
+		// RESTORE WORK AFTER AN INTERRUPTION.
+		if (activity === "work" && brain.state === "idle") {
+
+			const workplace = npc.data.workplace;
+
+			if (!workplace) {
+				return false;
+			}
+
+			// CHECK WHETHER THE NPC IS ALREADY AT WORK.
+			if (
+				npc.mapId === workplace.mapId &&
+				npc.x === workplace.x &&
+				npc.y === workplace.y
+			) {
+				return transitionNPC(npcId, "start_working");
+			}
+
+			// TRAVEL TO THE WORKPLACE AGAIN.
+			return assignGoal(npcId, {
+				type: "go_to_location",
+				target: {
+					mapId: workplace.mapId,
+					x: workplace.x,
+					y: workplace.y
+				},
+				routineActivity: "work",
+				priority: 1
+			});
+		}
+
+		// THE NPC HAS COMPLETED ITS JOURNEY TO WORK.
 		if (
 			activity === "work" &&
 			brain.state === "travelling" &&
@@ -2054,7 +2338,21 @@ function applyScheduledState(npcId, role, hour) {
 		) {
 			return transitionNPC(npcId, "start_working");
 		}
+		
+		// RESTORE PATROLLING AFTER AN INTERRUPTION.
+		if (
+			activity === "patrol" &&
+			(brain.state === "idle" || brain.state === "resting")
+		) {
 
+			// WAKE UP FIRST IF THE GUARD IS STILL RESTING.
+			if (brain.state === "resting") {
+				transitionNPC(npcId, "wake_up");
+			}
+
+			return transitionNPC(npcId, "start_wandering");
+		}
+		
 		return false;
 	}
 	
@@ -2064,6 +2362,12 @@ function applyScheduledState(npcId, role, hour) {
 	// CLEAR OLD WANDERING DATA.
 	brain.wander.route = null;
 	brain.wander.pauseUntil = null;
+
+	// CLEAR ANY PREVIOUS PATROL ROUTE.
+	if (brain.patrol) {
+		brain.patrol.route = null;
+		brain.patrol.pauseUntil = null;
+	}
 	
 
 	// Clear an existing routine goal without resuming
@@ -2099,6 +2403,21 @@ function applyScheduledState(npcId, role, hour) {
 
 	// WANDERING
 	if (activity === "wander") {
+
+		const started = transitionNPC(
+			npcId,
+			"start_wandering"
+		);
+
+		if (started) {
+			brain.activity = activity;
+		}
+
+		return started;
+	}
+
+	// PATROLLING
+	if (activity === "patrol") {
 
 		const started = transitionNPC(
 			npcId,
@@ -2328,15 +2647,23 @@ function getBrain(npcId) {
     return npcBrains.get(npcId) || null;
 }
 
-
 // GET THE PUBLIC AI STATE OF ONE NPC.
 function getPublicState(npcId) {
 
 	const brain = npcBrains.get(npcId);
 
-	return brain ? brain.state : null;
-}
+	if (!brain) return null;
 
+	// REPORT PATROLLING INSTEAD OF WANDERING FOR GUARDS.
+	if (
+		brain.activity === "patrol" &&
+		brain.state === "wandering"
+	) {
+		return "patrolling";
+	}
+
+	return brain.state;
+}
 
 // COMPLETE ONE NPC INTERACTION.
 function completeNPCInteraction(interactionId) {
@@ -2359,7 +2686,13 @@ function cancelNPCInteraction(interactionId) {
 		return false;
 	}
 
-	return npcInteraction.cancelInteraction(interactionId);
+	const cancelled = npcInteraction.cancelInteraction(interactionId);
+
+	if (cancelled) {
+		endNPCConversation(interaction.npcId);
+	}
+
+	return cancelled;
 }
 
 // CANCEL ALL INTERACTIONS INVOLVING ONE ENTITY.
@@ -2367,6 +2700,38 @@ function cancelEntityInteractions(entityId) {
 
 	return npcInteraction.cancelEntityInteractions(entityId);
 }
+
+
+// START AN NPC CONVERSATION.
+function startNPCConversation(npcId) {
+
+	const brain = npcBrains.get(npcId);
+
+	if (!brain || brain.state === "talking") {
+		return false;
+	}
+
+	brain.previousState = brain.state;
+
+	return transitionNPC(npcId, "start_talking");
+}
+
+// END AN NPC CONVERSATION.
+function endNPCConversation(npcId) {
+
+	const brain = npcBrains.get(npcId);
+
+	if (!brain || brain.state !== "talking") {
+		return false;
+	}
+
+	// DISCARD THE PREVIOUS STATE.
+	brain.previousState = null;
+
+	// RETURN TO IDLE.
+	return transitionNPC(npcId, "stop_talking");
+}
+
 
 module.exports = {
 	start,
@@ -2388,5 +2753,7 @@ module.exports = {
 	cancelNPCInteraction,
 	cancelEntityInteractions,
 	removeNPC,
-	forgetEntity
+	forgetEntity,
+	startNPCConversation,
+	endNPCConversation
 };

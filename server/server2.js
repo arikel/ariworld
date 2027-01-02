@@ -1176,6 +1176,19 @@ if (message.dx !== 0 && message.dy !== 0) {
 			greeting.text
 		);
 		
+		// SET THE NPC'S STATE TO TALKING.
+		const conversationStarted = npcManager.startNPCConversation(npc.id);
+
+		const brain = npcManager.getBrain(npc.id);
+
+		console.log("CONVERSATION STATE DEBUG:", {
+			npcId: npc.id,
+			npcState: brain?.state,
+			previousState: brain?.previousState,
+			conversationStarted: conversationStarted,
+			interactionStarted: interaction.conversation.started
+		});
+		
 		// SEND THE GREETING PRIVATELY TO THE PLAYER.
 		ws.send(JSON.stringify({
 			type: "conversation_start_result",
@@ -1249,7 +1262,7 @@ if (message.dx !== 0 && message.dy !== 0) {
 		const interaction = npcInteraction.getInteraction(
 			message.interactionId
 		);
-		
+		/*
 		console.log("CONVERSATION DEBUG:", {
 			messageNpcId: message.npcId,
 			messageInteractionId: message.interactionId,
@@ -1262,7 +1275,7 @@ if (message.dx !== 0 && message.dy !== 0) {
 				status: interaction.status
 			} : null
 		});
-		
+		*/
 		if (
 			!interaction ||
 			interaction.status !== "active" ||
@@ -1309,7 +1322,11 @@ if (message.dx !== 0 && message.dy !== 0) {
 			playerEntity,
 			message.message.trim()
 		);
-
+		
+		// CHECK WHETHER THE PLAYER IS SAYING FAREWELL.
+		const isFarewell = /^(bye|goodbye|farewell|see you|got to go|i have to go)\b/i
+			.test(message.message.trim());
+		
 		if (!response) {
 			ws.send(JSON.stringify({
 				type: "conversation_message_result",
@@ -1354,6 +1371,19 @@ if (message.dx !== 0 && message.dy !== 0) {
 			npcMessage: npcMessage
 			
 		}));
+		
+		// COMPLETE THE INTERACTION IF THE PLAYER SAID FAREWELL.
+		if (isFarewell && npcInteraction.completeInteraction(interaction.id)) {
+			npcManager.endNPCConversation(npc.id);
+
+			ws.send(JSON.stringify({
+				type: "conversation_ended",
+				interactionId: interaction.id,
+				npcId: npc.id,
+				npcName: npc.name,
+				message: "The conversation has ended."
+			}));
+		}
 
 	}
 

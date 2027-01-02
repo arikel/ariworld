@@ -63,7 +63,26 @@ function updateAwareness(npcId, mapId) {
 
 	// DETECT ENTITIES CURRENTLY WITHIN SIGHT.
 	const visibleEntities = detectNearbyEntities(npcId, mapId);
-
+	
+	if (npcId === "npc:2" || npcId === "npc:4") {
+		
+		/*
+		console.log("[NPC AWARENESS DEBUG]", {
+			npcId,
+			mapId,
+			npcPosition: { x: npc.x, y: npc.y },
+			visibleEntities: visibleEntities.map(entity => ({
+				id: entity.id,
+				type: entity.type,
+				x: entity.x,
+				y: entity.y
+			})),
+			pendingSightings: [...brain.awareness.pendingSightings.keys()],
+			reactedEntities: [...brain.awareness.reactedEntities]
+		});
+		*/
+	}
+	
 	// IDENTIFY ENTITIES CURRENTLY VISIBLE.
 	const visibleIds = new Set(
 		visibleEntities.map(entity => entity.id)

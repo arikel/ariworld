@@ -148,10 +148,11 @@
 	</div>
 
 	<!-- CHAT WINDOW -->
-	
-	<div id="chatWindow">
+<div id="chatWindow">
 
-		<!-- CHAT TABS -->
+	<!-- VERTICAL CHAT NAVIGATION -->
+	<div id="chatSidebar">
+
 		<div id="chatTabs">
 
 			<button
@@ -164,26 +165,33 @@
 			</button>
 
 		</div>
-		
-		<!-- CONVERSATION NOTICE -->
-		<div id="chatNotice" hidden></div>
-		
-		<!-- CHAT MESSAGES -->
-		<div id="chatMessages"></div>
 
-		<form id="chatForm">
+	</div>
 
-			<input
-				type="text"
-				id="chatInput"
-				placeholder="Type a message..."
-				maxlength="200"
-				autocomplete="off"
-			>
+	<!-- ACTIVE CONVERSATION -->
+		<div id="chatConversation">
 
-			<button type="submit">Send</button>
+			<!-- CONVERSATION NOTICE -->
+			<div id="chatNotice" hidden></div>
 
-		</form>
+			<!-- CHAT MESSAGES -->
+			<div id="chatMessages"></div>
+
+			<form id="chatForm">
+
+				<input
+					type="text"
+					id="chatInput"
+					placeholder="Type a message..."
+					maxlength="200"
+					autocomplete="off"
+				>
+
+				<button type="submit">Send</button>
+
+			</form>
+
+		</div>
 
 	</div>
 
