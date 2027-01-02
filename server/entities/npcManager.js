@@ -1251,10 +1251,9 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 
 		const talking = interactions.find(interaction =>
 			interaction.npcId === npcId &&
-			interaction.status === "active" &&
-			interaction.conversation.started
+			interaction.status === "active"
 		);
-
+		
 		if (talking) {
 			// REMEMBER THAT THIS NPC IS PAUSED BY A CONVERSATION.
 			conversationPausedNPCs.add(npcId);
@@ -1283,7 +1282,14 @@ function scheduleNPC(npcId, mapId, onUpdated, delay) {
 				// END THE CONVERSATION WHEN THE PLAYER WALKS AWAY.
 				if (npcInteraction.completeInteraction(talking.id)) {
 
-					endNPCConversation(npcId);
+					const brain = npcBrains.get(npcId);
+
+					console.log("NPC CONVERSATION END CHECK:", {
+						npcId,
+						stateBefore: brain?.state,
+						endResult: endNPCConversation(npcId),
+						stateAfter: brain?.state
+					});
 
 					// NOTIFY THE PLAYER.
 					const connection = player?.data?.connection;
@@ -2518,11 +2524,12 @@ function updateRoutines(time) {
             // DO NOT CHANGE THE ROUTINE DURING A CONVERSATION.
             const interactions = npcInteraction.getEntityInteractions(entity.id);
 
-            const talking = interactions.some(interaction =>
-                interaction.npcId === entity.id &&
-                interaction.status === "active" &&
-                interaction.conversation.started
-            );
+           
+			const talking = interactions.some(interaction =>
+				interaction.npcId === entity.id &&
+				interaction.status === "active"
+			);
+
 
             if (talking) {
                 continue;
