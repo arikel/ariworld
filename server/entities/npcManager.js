@@ -1718,7 +1718,16 @@ function processNPCSightings(npcId, mapId) {
 
 	const brain = npcBrains.get(npcId);
 	const npc = worldManager.getEntity(npcId, mapId);
-
+	/*
+	console.log(
+		"[NPC SIGHTINGS]",
+		npcId,
+		"brain:", !!brain,
+		"npc:", !!npc,
+		"investigation:", !!brain?.investigation,
+		"goal:", brain?.goal?.type || "none"
+	);
+	*/
 	if (
 		!brain ||
 		!npc ||
@@ -1745,7 +1754,12 @@ function processNPCSightings(npcId, mapId) {
 			visibleEntities.push(entity);
 		}
 	}
-
+	
+	// KEEP SIGHTINGS PENDING WHILE THE NPC HAS AN ACTIVE GOAL.
+	if (brain.goal) {
+		return false;
+	}
+	
 	for (const entity of visibleEntities) {
 
 		// IGNORE NPCs AND OTHER ENTITY TYPES FOR NOW.
@@ -1812,8 +1826,9 @@ function processNPCSightings(npcId, mapId) {
 				decision.decision === "accept" &&
 				executeInvestigationDecision(npc, decision)
 			) {
+				brain.awareness.pendingSightings.delete(entity.id);
 
-				brain.reactedEntities.add(entity.id);
+				brain.awareness.reactedEntities.add(entity.id);
 
 				console.log(
 					`NPC ${npcId} reacted to newly noticed visitor ${entity.name}:`,
@@ -1826,7 +1841,8 @@ function processNPCSightings(npcId, mapId) {
 
 		// REMEMBER THE ENTITY ONLY IF ITS REACTION WAS NOT POSTPONED.
 		if (!decisionPostponed) {
-			brain.reactedEntities.add(entity.id);
+			brain.awareness.reactedEntities.add(entity.id);
+			brain.awareness.pendingSightings.delete(entity.id);
 		}
 	}
 
@@ -2242,6 +2258,20 @@ function stop() {
 	npcSpeechCooldowns.clear();
 }
 
+// RESET NPC REACTION STATE FOR A DISCONNECTED ENTITY.
+function forgetEntity(entityId) {
+
+	for (const brain of npcBrains.values()) {
+
+		if (!brain.awareness) {
+			continue;
+		}
+
+		brain.awareness.reactedEntities?.delete(entityId);
+		brain.awareness.pendingSightings?.delete(entityId);
+	}
+}
+
 // REMOVE ONE NPC AND CLEAN UP ITS RESOURCES.
 function removeNPC(npcId, mapId) {
 
@@ -2357,5 +2387,6 @@ module.exports = {
     completeNPCInteraction,
 	cancelNPCInteraction,
 	cancelEntityInteractions,
-	removeNPC
+	removeNPC,
+	forgetEntity
 };

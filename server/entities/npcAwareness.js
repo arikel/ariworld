@@ -104,7 +104,7 @@ function getUnreactedVisibleEntities(npcId) {
 
 	const brain = require("./npcManager").getBrain(npcId);
 
-	if (!brain || !brain.awareness || !brain.reactedEntities) {
+	if (!brain || !brain.awareness || !brain.awareness.reactedEntities) {
 		return [];
 	}
 
@@ -114,7 +114,7 @@ function getUnreactedVisibleEntities(npcId) {
 
 		if (
 			memory.visible &&
-			!brain.reactedEntities.has(entityId)
+			!brain.awareness.reactedEntities.has(entityId)
 		) {
 			unreactedEntities.push(memory);
 		}
@@ -122,6 +122,29 @@ function getUnreactedVisibleEntities(npcId) {
 
 	return unreactedEntities;
 }
+
+
+// FORGET A DISCONNECTED ENTITY'S CURRENT PRESENCE.
+function forgetEntity(entityId) {
+
+	const npcManager = require("./npcManager");
+
+	for (const npcId of npcManager.getNPCIds()) {
+
+		const brain = npcManager.getBrain(npcId);
+
+		if (!brain || !brain.awareness) {
+			continue;
+		}
+
+		// REMOVE CURRENT AWARENESS.
+		brain.awareness.knownEntities.delete(entityId);
+
+		// ALLOW THE NPC TO REACT WHEN THE ENTITY RETURNS.
+		brain.awareness.reactedEntities?.delete(entityId);
+	}
+}
+
 
 module.exports = {
 	getDistance,

@@ -1735,7 +1735,10 @@ ws.on("close", () => {
 		
 		// Cancel any active NPC interactions involving this player.
 		npcInteraction.cancelEntityInteractions(entityId);
-
+		
+		// RESET NPC REACTION STATE FOR THIS PLAYER.
+		npcManager.forgetEntity(entityId);
+		
 		// ANNOUNCE ENTITY REMOVAL
 		announceEntityRemoved(entityId, mapId);
 

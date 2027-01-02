@@ -400,7 +400,31 @@ function handleMessage(response) {
 			);
 
 			break;
+		
+		case "npc_interaction_started":
 
+			console.log("NPC interaction notification received:", response);
+
+			if (response.interaction?.npcId) {
+				console.log(
+					"Sending conversation_start for:",
+					response.interaction.npcId
+				);
+
+				const sent = sendMessage({
+					type: "conversation_start",
+					npcId: response.interaction.npcId
+				});
+
+				console.log("conversation_start sent:", sent);
+
+				if (!sent) {
+					showMessage("Unable to start NPC conversation.");
+				}
+			}
+
+			break;
+		
 		case "conversation_start_result":
 
 			if (!response.success) {

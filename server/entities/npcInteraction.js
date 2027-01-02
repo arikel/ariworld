@@ -95,7 +95,23 @@ function initiateInteraction(npc, target) {
 	};
 
 	activeInteractions.set(interaction.id, interaction);
-
+	// NOTIFY THE TARGET PLAYER.
+	if (
+		target.type === "player" &&
+		target.data?.connection?.readyState === 1
+	) {
+		target.data.connection.send(JSON.stringify({
+			type: "npc_interaction_started",
+			interaction: {
+				id: interaction.id,
+				npcId: interaction.npcId,
+				npcName: interaction.npcName,
+				targetId: interaction.targetId,
+				targetName: interaction.targetName,
+				mapId: interaction.mapId
+			}
+		}));
+	}
 	return interaction;
 }
 
